@@ -1,0 +1,3014 @@
+openapi: 3.1.0
+info:
+  title: Cotización Express API
+  version: 1.0.0
+servers:
+- url: http://127.0.0.1:8000
+paths:
+  /health:
+    get:
+      tags:
+      - infra
+      summary: Health
+      operationId: API-044
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      parameters: []
+  /api/v1/auth/login:
+    post:
+      tags:
+      - auth
+      summary: Login
+      operationId: API-001
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters: []
+  /api/v1/auth/logout:
+    post:
+      tags:
+      - auth
+      summary: Logout
+      operationId: API-002
+      responses:
+        '204':
+          description: Successful Response
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: &id001
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: &id002
+          type: string
+  /api/v1/auth/password/forgot:
+    post:
+      tags:
+      - auth
+      summary: Forgot
+      operationId: API-003
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotRequest'
+        required: true
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters: []
+  /api/v1/auth/password/reset:
+    post:
+      tags:
+      - auth
+      summary: Reset
+      operationId: API-004
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters: []
+  /api/v1/auth/session:
+    get:
+      tags:
+      - auth
+      summary: Session
+      operationId: API-005
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+      parameters: []
+  /api/v1/platform/tenants:
+    post:
+      tags:
+      - platform
+      summary: Create Tenant
+      operationId: API-006
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantCreate'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantCreated'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+  /api/v1/platform/tenants/{tenant_id}/state:
+    patch:
+      tags:
+      - platform
+      summary: Set Tenant State
+      operationId: API-045
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Tenant Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantStateRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/tenant/settings:
+    get:
+      tags:
+      - tenant
+      summary: Get Settings Tenant
+      operationId: API-007
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantSettingsView'
+      parameters: []
+    patch:
+      tags:
+      - tenant
+      summary: Update Settings
+      operationId: API-008
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantSettingsUpdate'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantSettingsView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+  /api/v1/users:
+    get:
+      tags:
+      - tenant
+      summary: List Users
+      operationId: API-009
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/UserView'
+                type: array
+                title: Response Api-009
+      parameters: []
+    post:
+      tags:
+      - tenant
+      summary: Create User
+      operationId: API-010
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCreate'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+  /api/v1/users/{user_id}:
+    patch:
+      tags:
+      - tenant
+      summary: Update User
+      operationId: API-011
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/users/{user_id}/password-reset-token:
+    post:
+      tags:
+      - tenant
+      summary: Issue Reset Token
+      operationId: API-048
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResetTokenView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/categories:
+    get:
+      tags:
+      - catalog
+      summary: List Categories
+      operationId: API-016
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/CategoryView'
+                type: array
+                title: Response Api-016
+      parameters: []
+    post:
+      tags:
+      - catalog
+      summary: Create Category
+      operationId: API-017
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryCreate'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+  /api/v1/catalog-items:
+    get:
+      tags:
+      - catalog
+      summary: List Items
+      operationId: API-018
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/CatalogItemView'
+                type: array
+                title: Response Api-018
+      parameters: []
+    post:
+      tags:
+      - catalog
+      summary: Create Item
+      operationId: API-019
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CatalogItemCreate'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogItemView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+  /api/v1/catalog-items/{item_id}:
+    patch:
+      tags:
+      - catalog
+      summary: Update Item
+      operationId: API-020
+      parameters:
+      - name: item_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Item Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CatalogItemCreate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogItemView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/taxes:
+    get:
+      tags:
+      - catalog
+      summary: List Taxes
+      operationId: API-021
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/TaxView'
+                type: array
+                title: Response Api-021
+      parameters: []
+    post:
+      tags:
+      - catalog
+      summary: Create Tax
+      operationId: API-022
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaxCreate'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaxView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+  /api/v1/customers:
+    get:
+      tags:
+      - customers
+      summary: List Customers
+      operationId: API-012
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/CustomerView'
+                type: array
+                title: Response Api-012
+      parameters: []
+    post:
+      tags:
+      - customers
+      summary: Create Customer
+      operationId: API-013
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerCreate'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+  /api/v1/customers/{customer_id}:
+    get:
+      tags:
+      - customers
+      summary: Get Customer
+      operationId: API-014
+      parameters:
+      - name: customer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Customer Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    patch:
+      tags:
+      - customers
+      summary: Update Customer
+      operationId: API-015
+      parameters:
+      - name: customer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Customer Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes:
+    get:
+      tags:
+      - quotes
+      summary: List Quotes
+      operationId: API-023
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 100
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page_QuoteVersionView_'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - quotes
+      summary: Create Quote
+      operationId: API-024
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuoteCreateRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuoteVersionView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+  /api/v1/quotes/{quote_id}:
+    get:
+      tags:
+      - quotes
+      summary: Get Quote
+      operationId: API-025
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuoteVersionView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    patch:
+      tags:
+      - quotes
+      summary: Update Quote
+      operationId: API-026
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: If-Match
+        in: header
+        description: Versión optimista de la entidad
+        required: true
+        schema: &id003
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuotePatchRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuoteVersionView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/cancel:
+    post:
+      tags:
+      - quotes
+      summary: Cancel Quote
+      operationId: API-027
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuoteVersionView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/issue:
+    post:
+      tags:
+      - quotes
+      summary: Issue Quote
+      operationId: API-028
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: If-Match
+        in: header
+        description: Versión optimista de la entidad
+        required: true
+        schema: *id003
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssueRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuoteVersionView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/share:
+    post:
+      tags:
+      - quotes
+      summary: Share Quote
+      operationId: API-029
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: If-Match
+        in: header
+        description: Versión optimista de la entidad
+        required: true
+        schema: *id003
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShareRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/new-version:
+    post:
+      tags:
+      - quotes
+      summary: New Version
+      operationId: API-030
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewVersionRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuoteVersionView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/history:
+    get:
+      tags:
+      - quotes
+      summary: History
+      operationId: API-031
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuoteHistoryView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/pdf:
+    get:
+      tags:
+      - quotes
+      summary: Pdf
+      operationId: API-032
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/public-link:
+    post:
+      tags:
+      - quotes
+      summary: Public Link
+      operationId: API-033
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicLinkRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicLinkView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/responses:
+    post:
+      tags:
+      - quotes
+      summary: Manual Response
+      operationId: API-034
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResponseRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Api-034
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/convert-to-order:
+    post:
+      tags:
+      - quotes
+      summary: Convert To Order
+      operationId: API-035
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Api-035
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/duplicate:
+    post:
+      tags:
+      - quotes
+      summary: Duplicate Quote
+      operationId: API-040
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DuplicateRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuoteVersionView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/preview:
+    post:
+      tags:
+      - quotes
+      summary: Preview Quote
+      operationId: API-046
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/orders:
+    get:
+      tags:
+      - quotes
+      summary: List Orders
+      operationId: API-036
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  additionalProperties: true
+                  type: object
+                type: array
+                title: Response Api-036
+      parameters: []
+  /api/v1/orders/{order_id}:
+    get:
+      tags:
+      - quotes
+      summary: Get Order
+      operationId: API-037
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Order Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Api-037
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    patch:
+      tags:
+      - quotes
+      summary: Update Order
+      operationId: API-038
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Order Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: If-Match
+        in: header
+        description: Versión optimista de la entidad
+        required: true
+        schema: *id003
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderStateUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Api-038
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/reports/quote-metrics:
+    get:
+      tags:
+      - quotes
+      summary: Metrics
+      operationId: API-039
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Api-039
+      parameters: []
+  /api/v1/audit-events:
+    get:
+      tags:
+      - quotes
+      summary: Audit Events
+      operationId: API-047
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  additionalProperties: true
+                  type: object
+                type: array
+                title: Response Api-047
+      parameters: []
+  /public/v1/quotes/{token}:
+    get:
+      tags:
+      - public
+      summary: Public Quote
+      operationId: API-041
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Token
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicQuoteView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /public/v1/quotes/{token}/pdf:
+    get:
+      tags:
+      - public
+      summary: Public Pdf
+      operationId: API-042
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Token
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /public/v1/quotes/{token}/response:
+    post:
+      tags:
+      - public
+      summary: Public Response
+      operationId: API-043
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Token
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicResponseRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicResponseView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/customers/{customer_id}/telegram/link:
+    post:
+      tags:
+      - telegram
+      summary: Create Link
+      operationId: API-049
+      parameters:
+      - name: customer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Customer Id
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelegramLinkView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/customers/{customer_id}/telegram:
+    delete:
+      tags:
+      - telegram
+      summary: Unlink
+      operationId: API-050
+      parameters:
+      - name: customer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Customer Id
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/share/telegram:
+    post:
+      tags:
+      - telegram
+      summary: Send Telegram
+      operationId: API-051
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      - name: Idempotency-Key
+        in: header
+        description: Clave única del cliente
+        required: true
+        schema: *id001
+      - name: If-Match
+        in: header
+        description: Versión optimista de la entidad
+        required: true
+        schema: *id003
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelegramSendView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /telegram/webhook:
+    post:
+      tags:
+      - telegram
+      summary: Webhook
+      operationId: API-052
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: true
+              type: object
+              title: Payload
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelegramWebhookResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters: []
+components:
+  schemas:
+    AdditionalRequest:
+      properties:
+        kind:
+          type: string
+          enum:
+          - AJUSTE
+          - ENVIO
+          - OTRO
+          title: Kind
+          default: OTRO
+        description:
+          type: string
+          title: Description
+        unit:
+          type: string
+          title: Unit
+          default: unidad
+        amount:
+          $ref: '#/components/schemas/Money'
+        taxable:
+          type: boolean
+          title: Taxable
+          default: false
+        tax_rate:
+          type: string
+          pattern: ^\d{1,3}\.\d{2}$
+          title: Tax Rate
+          default: '0.00'
+      additionalProperties: false
+      type: object
+      required:
+      - description
+      - amount
+      title: AdditionalRequest
+    AdminCreate:
+      properties:
+        full_name:
+          type: string
+          title: Full Name
+        email:
+          type: string
+          pattern: ^[^@\s]+@[^@\s]+\.[^@\s]+$
+          title: Email
+      type: object
+      required:
+      - full_name
+      - email
+      title: AdminCreate
+    CancelRequest:
+      properties:
+        reason:
+          type: string
+          title: Reason
+      type: object
+      required:
+      - reason
+      title: CancelRequest
+    CatalogItemCreate:
+      properties:
+        category_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Category Id
+        sku:
+          type: string
+          title: Sku
+        name:
+          type: string
+          title: Name
+        reference:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reference
+        unit:
+          type: string
+          title: Unit
+          default: unidad
+        unit_price:
+          type: string
+          pattern: ^\d+\.\d{2}$
+          title: Unit Price
+          default: '0.00'
+        default_tax_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Default Tax Id
+        active:
+          type: boolean
+          title: Active
+          default: true
+      additionalProperties: false
+      type: object
+      required:
+      - sku
+      - name
+      title: CatalogItemCreate
+    CatalogItemView:
+      properties:
+        id:
+          type: string
+          title: Id
+        category_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Category Id
+        sku:
+          type: string
+          title: Sku
+        name:
+          type: string
+          title: Name
+        reference:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reference
+        unit:
+          type: string
+          title: Unit
+        unit_price:
+          type: string
+          pattern: ^\d+\.\d{2}$
+          title: Unit Price
+        default_tax_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Default Tax Id
+        active:
+          type: boolean
+          title: Active
+      type: object
+      required:
+      - id
+      - category_id
+      - sku
+      - name
+      - reference
+      - unit
+      - unit_price
+      - default_tax_id
+      - active
+      title: CatalogItemView
+    CategoryCreate:
+      properties:
+        name:
+          type: string
+          title: Name
+        position:
+          type: integer
+          title: Position
+          default: 0
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      title: CategoryCreate
+    CategoryView:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        position:
+          type: integer
+          title: Position
+      type: object
+      required:
+      - id
+      - name
+      - position
+      title: CategoryView
+    CustomerCreate:
+      properties:
+        nombre:
+          type: string
+          title: Nombre
+        nit:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Nit
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
+        telefono:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Telefono
+        direccion:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Direccion
+      additionalProperties: false
+      type: object
+      required:
+      - nombre
+      title: CustomerCreate
+    CustomerUpdate:
+      properties:
+        nombre:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Nombre
+        nit:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Nit
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
+        telefono:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Telefono
+        direccion:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Direccion
+      additionalProperties: false
+      type: object
+      title: CustomerUpdate
+    CustomerView:
+      properties:
+        id:
+          type: string
+          title: Id
+        nombre:
+          type: string
+          title: Nombre
+        nit:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Nit
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
+        telefono:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Telefono
+        direccion:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Direccion
+        telegram:
+          $ref: '#/components/schemas/TelegramStatus'
+      type: object
+      required:
+      - id
+      - nombre
+      - nit
+      - email
+      - telefono
+      - direccion
+      - telegram
+      title: CustomerView
+    DiscountRequest:
+      properties:
+        type:
+          type: string
+          enum:
+          - PERCENT
+          - AMOUNT
+          title: Type
+        value:
+          type: string
+          pattern: ^\d+\.\d{2}$
+          title: Value
+      type: object
+      required:
+      - type
+      - value
+      title: DiscountRequest
+    DuplicateRequest:
+      properties:
+        include:
+          items:
+            type: string
+          type: array
+          title: Include
+        note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Note
+      type: object
+      title: DuplicateRequest
+    Features:
+      properties:
+        telegram_enabled:
+          type: boolean
+          title: Telegram Enabled
+      type: object
+      required:
+      - telegram_enabled
+      title: Features
+    ForgotRequest:
+      properties:
+        email:
+          type: string
+          title: Email
+      type: object
+      required:
+      - email
+      title: ForgotRequest
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    IdResponse:
+      properties:
+        id:
+          type: string
+          title: Id
+      type: object
+      required:
+      - id
+      title: IdResponse
+    IssueRequest:
+      properties:
+        valid_until:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Valid Until
+      type: object
+      title: IssueRequest
+    LineRequest:
+      properties:
+        catalog_item_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Catalog Item Id
+        description:
+          type: string
+          title: Description
+        unit:
+          type: string
+          title: Unit
+          default: unidad
+        quantity:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Quantity
+        unit_price:
+          $ref: '#/components/schemas/Money'
+        line_discount:
+          anyOf:
+          - $ref: '#/components/schemas/DiscountRequest'
+          - type: 'null'
+        tax_rate:
+          type: string
+          pattern: ^\d{1,3}\.\d{2}$
+          title: Tax Rate
+          default: '0.00'
+      additionalProperties: false
+      type: object
+      required:
+      - description
+      - quantity
+      - unit_price
+      title: LineRequest
+    LoginRequest:
+      properties:
+        email:
+          type: string
+          pattern: ^[^@\s]+@[^@\s]+\.[^@\s]+$
+          title: Email
+        password:
+          type: string
+          minLength: 8
+          title: Password
+      additionalProperties: false
+      type: object
+      required:
+      - email
+      - password
+      title: LoginRequest
+    LoginResponse:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        role:
+          type: string
+          enum:
+          - PLATFORM_ADMIN
+          - BUSINESS_ADMIN
+          - SELLER
+          title: Role
+        tenant_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Tenant Id
+        csrf_token:
+          type: string
+          title: Csrf Token
+      type: object
+      required:
+      - user_id
+      - role
+      - tenant_id
+      - csrf_token
+      title: LoginResponse
+    Money:
+      properties:
+        amount:
+          type: string
+          pattern: ^\d+\.\d{2}$
+          title: Amount
+        currency:
+          type: string
+          const: COP
+          title: Currency
+          default: COP
+      additionalProperties: false
+      type: object
+      required:
+      - amount
+      title: Money
+    NewVersionRequest:
+      properties:
+        reason:
+          type: string
+          title: Reason
+      type: object
+      required:
+      - reason
+      title: NewVersionRequest
+    OrderStateUpdate:
+      properties:
+        state:
+          type: string
+          enum:
+          - PENDIENTE
+          - CONFIRMADO
+          - FACTURADO
+          - ANULADO
+          title: State
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - state
+      title: OrderStateUpdate
+    Page_QuoteVersionView_:
+      properties:
+        items:
+          items: {}
+          type: array
+          title: Items
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Cursor
+        has_more:
+          type: boolean
+          title: Has More
+          default: false
+      type: object
+      required:
+      - items
+      title: Page[QuoteVersionView]
+    PublicLinkRequest:
+      properties:
+        reason:
+          anyOf:
+          - type: string
+            enum:
+            - LINK_LOST
+            - USER_REQUEST
+          - type: 'null'
+          title: Reason
+      type: object
+      title: PublicLinkRequest
+    PublicLinkView:
+      properties:
+        quote_version_id:
+          type: string
+          title: Quote Version Id
+        public_url:
+          type: string
+          title: Public Url
+        public_token_state:
+          type: string
+          enum:
+          - DISABLED
+          - ENABLED
+          title: Public Token State
+        expires_at_action:
+          type: string
+          title: Expires At Action
+      type: object
+      required:
+      - quote_version_id
+      - public_url
+      - public_token_state
+      - expires_at_action
+      title: PublicLinkView
+    PublicQuoteView:
+      properties:
+        quote_number:
+          type: string
+          title: Quote Number
+        status:
+          type: string
+          title: Status
+        customer_nombre:
+          type: string
+          title: Customer Nombre
+        issue_date:
+          type: string
+          title: Issue Date
+        valid_until:
+          type: string
+          title: Valid Until
+        lines:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Lines
+        totals:
+          $ref: '#/components/schemas/Totals'
+        conditions:
+          type: string
+          title: Conditions
+        can_respond:
+          type: boolean
+          title: Can Respond
+        can_request_adjustment:
+          type: boolean
+          title: Can Request Adjustment
+      type: object
+      required:
+      - quote_number
+      - status
+      - customer_nombre
+      - issue_date
+      - valid_until
+      - lines
+      - totals
+      - conditions
+      - can_respond
+      - can_request_adjustment
+      title: PublicQuoteView
+    PublicResponseRequest:
+      properties:
+        type:
+          type: string
+          enum:
+          - ACEPTAR
+          - RECHAZAR
+          - AJUSTAR
+          title: Type
+        note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Note
+      type: object
+      required:
+      - type
+      title: PublicResponseRequest
+    PublicResponseView:
+      properties:
+        status:
+          type: string
+          title: Status
+        response_id:
+          type: string
+          title: Response Id
+      type: object
+      required:
+      - status
+      - response_id
+      title: PublicResponseView
+    QuoteCreateRequest:
+      properties:
+        customer_id:
+          type: string
+          title: Customer Id
+        seller_id:
+          type: string
+          title: Seller Id
+        lines:
+          items:
+            $ref: '#/components/schemas/LineRequest'
+          type: array
+          title: Lines
+        additional_charges:
+          items:
+            $ref: '#/components/schemas/AdditionalRequest'
+          type: array
+          title: Additional Charges
+        global_discount:
+          anyOf:
+          - $ref: '#/components/schemas/DiscountRequest'
+          - type: 'null'
+        conditions:
+          type: string
+          title: Conditions
+          default: ''
+        notes:
+          type: string
+          title: Notes
+          default: ''
+        valid_until:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Valid Until
+      additionalProperties: false
+      type: object
+      required:
+      - customer_id
+      - seller_id
+      - lines
+      title: QuoteCreateRequest
+    QuoteHistoryView:
+      properties:
+        versions:
+          items:
+            $ref: '#/components/schemas/QuoteVersionView'
+          type: array
+          title: Versions
+        events:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Events
+      type: object
+      required:
+      - versions
+      - events
+      title: QuoteHistoryView
+    QuoteLineView:
+      properties:
+        id:
+          type: string
+          title: Id
+        catalog_item_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Catalog Item Id
+        description:
+          type: string
+          title: Description
+        unit:
+          type: string
+          title: Unit
+        quantity:
+          type: integer
+          title: Quantity
+        unit_price:
+          $ref: '#/components/schemas/Money'
+        discount:
+          $ref: '#/components/schemas/Money'
+        line_total:
+          $ref: '#/components/schemas/Money'
+        tax_rate:
+          type: string
+          title: Tax Rate
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - description
+      - unit
+      - quantity
+      - unit_price
+      - discount
+      - line_total
+      - tax_rate
+      title: QuoteLineView
+    QuotePatchRequest:
+      properties:
+        customer_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Customer Id
+        seller_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Seller Id
+        lines:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/LineRequest'
+            type: array
+          - type: 'null'
+          title: Lines
+        additional_charges:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/AdditionalRequest'
+            type: array
+          - type: 'null'
+          title: Additional Charges
+        global_discount:
+          anyOf:
+          - $ref: '#/components/schemas/DiscountRequest'
+          - type: 'null'
+        conditions:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Conditions
+        notes:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Notes
+        valid_until:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Valid Until
+      additionalProperties: false
+      type: object
+      title: QuotePatchRequest
+    QuoteVersionView:
+      properties:
+        id:
+          type: string
+          title: Id
+        base_id:
+          type: string
+          title: Base Id
+        version_number:
+          type: integer
+          title: Version Number
+        status:
+          type: string
+          title: Status
+        quote_number:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Quote Number
+        customer_id:
+          type: string
+          title: Customer Id
+        seller_id:
+          type: string
+          title: Seller Id
+        issue_date:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Issue Date
+        share_date:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Share Date
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+        updated_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Updated At
+        valid_until:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Valid Until
+        conditions:
+          type: string
+          title: Conditions
+          default: ''
+        notes:
+          type: string
+          title: Notes
+          default: ''
+        lines:
+          items:
+            $ref: '#/components/schemas/QuoteLineView'
+          type: array
+          title: Lines
+        totals:
+          $ref: '#/components/schemas/Totals'
+        version:
+          type: integer
+          title: Version
+        has_pdf:
+          type: boolean
+          title: Has Pdf
+          default: false
+        public_token_state:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Public Token State
+        global_discount_bp:
+          type: integer
+          title: Global Discount Bp
+          default: 0
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - base_id
+      - version_number
+      - status
+      - customer_id
+      - seller_id
+      - totals
+      - version
+      title: QuoteVersionView
+    ResetRequest:
+      properties:
+        token:
+          type: string
+          title: Token
+        new_password:
+          type: string
+          minLength: 8
+          title: New Password
+      type: object
+      required:
+      - token
+      - new_password
+      title: ResetRequest
+    ResetTokenView:
+      properties:
+        reset_url:
+          type: string
+          title: Reset Url
+      type: object
+      required:
+      - reset_url
+      title: ResetTokenView
+    ResponseRequest:
+      properties:
+        type:
+          type: string
+          enum:
+          - ACEPTAR
+          - RECHAZAR
+          - AJUSTAR
+          title: Type
+        note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Note
+        occurred_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Occurred At
+        channel:
+          type: string
+          enum:
+          - PORTAL
+          - TELEFONO
+          - WHATSAPP
+          - PRESENCIAL
+          - OTRO
+          title: Channel
+          default: TELEFONO
+      type: object
+      required:
+      - type
+      title: ResponseRequest
+    SessionResponse:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        role:
+          type: string
+          enum:
+          - PLATFORM_ADMIN
+          - BUSINESS_ADMIN
+          - SELLER
+          title: Role
+        tenant_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Tenant Id
+        full_name:
+          type: string
+          title: Full Name
+        csrf_token:
+          type: string
+          title: Csrf Token
+        features:
+          $ref: '#/components/schemas/Features'
+      type: object
+      required:
+      - user_id
+      - role
+      - tenant_id
+      - full_name
+      - csrf_token
+      - features
+      title: SessionResponse
+    ShareRequest:
+      properties:
+        channel:
+          type: string
+          enum:
+          - MANUAL
+          - WHATSAPP
+          - OTRO
+          title: Channel
+        recipient:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Recipient
+        note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Note
+      type: object
+      required:
+      - channel
+      title: ShareRequest
+    ShareView:
+      properties:
+        quote_version_id:
+          type: string
+          title: Quote Version Id
+        status:
+          type: string
+          title: Status
+        public_token_state:
+          type: string
+          title: Public Token State
+        token_prefix:
+          type: string
+          title: Token Prefix
+        expires_at_read:
+          type: string
+          title: Expires At Read
+        expires_at_action:
+          type: string
+          title: Expires At Action
+        replaced_version_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Replaced Version Id
+        replacement_skipped_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Replacement Skipped Reason
+        provider_verified:
+          type: boolean
+          title: Provider Verified
+      type: object
+      required:
+      - quote_version_id
+      - status
+      - public_token_state
+      - token_prefix
+      - expires_at_read
+      - expires_at_action
+      - provider_verified
+      title: ShareView
+    TaxCreate:
+      properties:
+        name:
+          type: string
+          title: Name
+        rate:
+          type: string
+          title: Rate
+        active:
+          type: boolean
+          title: Active
+          default: true
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - rate
+      title: TaxCreate
+    TaxView:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        rate:
+          type: string
+          title: Rate
+        active:
+          type: boolean
+          title: Active
+      type: object
+      required:
+      - id
+      - name
+      - rate
+      - active
+      title: TaxView
+    TelegramLinkView:
+      properties:
+        deep_link:
+          type: string
+          title: Deep Link
+        expires_at:
+          type: string
+          title: Expires At
+      type: object
+      required:
+      - deep_link
+      - expires_at
+      title: TelegramLinkView
+    TelegramSendView:
+      properties:
+        share_id:
+          type: string
+          title: Share Id
+        channel:
+          type: string
+          const: TELEGRAM
+          title: Channel
+        delivered_at:
+          type: string
+          title: Delivered At
+      type: object
+      required:
+      - share_id
+      - channel
+      - delivered_at
+      title: TelegramSendView
+    TelegramStatus:
+      properties:
+        status:
+          type: string
+          enum:
+          - NONE
+          - PENDING
+          - LINKED
+          - BLOCKED
+          title: Status
+        linked_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Linked At
+      type: object
+      required:
+      - status
+      title: TelegramStatus
+    TelegramWebhookResponse:
+      properties:
+        ok:
+          type: boolean
+          title: Ok
+      type: object
+      required:
+      - ok
+      title: TelegramWebhookResponse
+    TenantCreate:
+      properties:
+        razon_social:
+          type: string
+          title: Razon Social
+        nit:
+          type: string
+          title: Nit
+        email_contacto:
+          type: string
+          title: Email Contacto
+        telefono_contacto:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Telefono Contacto
+        direccion:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Direccion
+        contacto_nombre:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Contacto Nombre
+        admin:
+          $ref: '#/components/schemas/AdminCreate'
+      additionalProperties: false
+      type: object
+      required:
+      - razon_social
+      - nit
+      - email_contacto
+      - admin
+      title: TenantCreate
+    TenantCreated:
+      properties:
+        tenant_id:
+          type: string
+          title: Tenant Id
+        admin_user_id:
+          type: string
+          title: Admin User Id
+      type: object
+      required:
+      - tenant_id
+      - admin_user_id
+      title: TenantCreated
+    TenantSettingsUpdate:
+      properties:
+        razon_social:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Razon Social
+        identificacion:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Identificacion
+        email_contacto:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email Contacto
+        telefono_contacto:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Telefono Contacto
+        direccion:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Direccion
+        contacto_nombre:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Contacto Nombre
+        logo:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Logo
+        primary_color:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Primary Color
+        days_valid:
+          anyOf:
+          - type: integer
+            maximum: 90.0
+            minimum: 1.0
+          - type: 'null'
+          title: Days Valid
+        quote_prefix:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Quote Prefix
+        order_prefix:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Order Prefix
+        conditions:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Conditions
+        conversion_enabled:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Conversion Enabled
+      additionalProperties: false
+      type: object
+      title: TenantSettingsUpdate
+    TenantSettingsView:
+      properties:
+        razon_social:
+          type: string
+          title: Razon Social
+        nit:
+          type: string
+          title: Nit
+        email_contacto:
+          type: string
+          title: Email Contacto
+        telefono_contacto:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Telefono Contacto
+        direccion:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Direccion
+        contacto_nombre:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Contacto Nombre
+        logo_mime:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Logo Mime
+        primary_color:
+          type: string
+          title: Primary Color
+        days_valid:
+          type: integer
+          title: Days Valid
+        quote_prefix:
+          type: string
+          title: Quote Prefix
+        order_prefix:
+          type: string
+          title: Order Prefix
+        conditions:
+          type: string
+          title: Conditions
+        currency:
+          type: string
+          title: Currency
+        timezone:
+          type: string
+          title: Timezone
+        conversion_enabled:
+          type: boolean
+          title: Conversion Enabled
+      type: object
+      required:
+      - razon_social
+      - nit
+      - email_contacto
+      - primary_color
+      - days_valid
+      - quote_prefix
+      - order_prefix
+      - conditions
+      - currency
+      - timezone
+      - conversion_enabled
+      title: TenantSettingsView
+    TenantStateRequest:
+      properties:
+        active:
+          type: boolean
+          title: Active
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+      type: object
+      required:
+      - active
+      title: TenantStateRequest
+    Totals:
+      properties:
+        subtotal:
+          $ref: '#/components/schemas/Money'
+        line_discounts:
+          $ref: '#/components/schemas/Money'
+        global_discount:
+          $ref: '#/components/schemas/Money'
+        taxable_base:
+          $ref: '#/components/schemas/Money'
+        taxes:
+          $ref: '#/components/schemas/Money'
+        total:
+          $ref: '#/components/schemas/Money'
+      additionalProperties: false
+      type: object
+      required:
+      - subtotal
+      - line_discounts
+      - global_discount
+      - taxable_base
+      - taxes
+      - total
+      title: Totals
+    UserCreate:
+      properties:
+        full_name:
+          type: string
+          title: Full Name
+        email:
+          type: string
+          pattern: ^[^@\s]+@[^@\s]+\.[^@\s]+$
+          title: Email
+        password:
+          type: string
+          minLength: 8
+          title: Password
+        role:
+          type: string
+          enum:
+          - BUSINESS_ADMIN
+          - SELLER
+          title: Role
+      type: object
+      required:
+      - full_name
+      - email
+      - password
+      - role
+      title: UserCreate
+    UserUpdate:
+      properties:
+        state:
+          anyOf:
+          - type: string
+            enum:
+            - ACTIVE
+            - INACTIVE
+          - type: 'null'
+          title: State
+        role:
+          anyOf:
+          - type: string
+            enum:
+            - BUSINESS_ADMIN
+            - SELLER
+          - type: 'null'
+          title: Role
+      type: object
+      title: UserUpdate
+    UserView:
+      properties:
+        id:
+          type: string
+          title: Id
+        email:
+          type: string
+          title: Email
+        full_name:
+          type: string
+          title: Full Name
+        role:
+          type: string
+          title: Role
+        state:
+          type: string
+          title: State
+      type: object
+      required:
+      - id
+      - email
+      - full_name
+      - role
+      - state
+      title: UserView
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError

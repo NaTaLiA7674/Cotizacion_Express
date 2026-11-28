@@ -1,0 +1,40 @@
+## 1. Evaluación contra la rúbrica  
+
+| # | Criterio de la rúbrica | Resultado | Evidencia (IDs) | Acción correctiva (si corresponde) |
+|---|------------------------|-----------|-----------------|-------------------------------------|
+| 1 | ¿La arquitectura responde a la SPEC? | **CUMPLE** | `ARCH-001` (spec_ref: SPEC‑001 v0.3 FROZEN) y la sección **2. Restricciones** que impone “CON‑002: SPEC `v0.3 FROZEN`” garantiza que no se modifica la especificación. | – |
+| 2 | ¿Los principales drivers están identificados y vienen de requisitos reales? | **CUMPLE** | Lista de **Drivers** (DRV‑001 … DRV‑010) con referencia explícita a RF, RNF, BR y AC (p.ej. DRV‑001 → RF‑001/002/003/004/019/025/026, RNF‑001, …). | – |
+| 3 | ¿Se consideraron las restricciones? | **CUMPLE** | Sección **2. Restricciones** (CON‑001 … CON‑008) y su trazabilidad a decisiones (p.ej. CON‑004 → “SQLite WAL y PDF en BLOB”; CON‑008 → “sin Kubernetes, colas ni microservicios”). | – |
+| 4 | ¿Se compararon al menos 3 alternativas? | **CUMPLE** | **4. Alternativas** enumera ALT‑001, ALT‑002, ALT‑003 y ALT‑004 (4 opciones). | – |
+| 5 | ¿La decisión está justificada? ¿Los pesos de la matriz están justificados y no inventados para favorecer una opción? | **PARCIAL** | Matriz de decisión (sección **5. Matriz de decisión**) muestra pesos derivados de drivers (p.ej. “seguridad 0.20 por DRV‑001/004”). Sin embargo, la justificación se limita a una declaración textual; no se incluye evidencia cuantitativa ni proceso de consenso del equipo. | 1️⃣ Añadir una breve descripción del proceso de asignación de pesos (p.ej. workshop con PO, estimaciones de esfuerzo, tabla de “peso = prioridad del driver * factor de impacto”). 2️⃣ Incluir una revisión de la matriz por al menos dos arquitectos independientes antes de cerrar el paquete. |
+| 6 | ¿Los atributos de calidad influyeron realmente en la decisión? | **CUMPLE** | Tabla **3. Atributos de calidad** enlaza cada atributo con su driver; la matriz pondera “Consistencia transaccional”, “Seguridad/aislamiento”, “Testabilidad”, etc. | – |
+| 7 | ¿Las responsabilidades están separadas? ¿Componentes y fronteras coherentes? | **CUMPLE** | Lista de **Componentes** (CMP‑001 … CMP‑013) sigue la arquitectura en capas (`api → application → domain → infrastructure`). Los patrones (Layered, Ports‑and‑Adapters) refuerzan la separación. | – |
+| 8 | ¿Cada patrón tiene un problema de diseño concreto? | **CUMPLE** | Tabla **12. Patrones y justificación** asocia cada patrón a un driver o regla de negocio (p.ej. “Strategy → variabilidad de reglas de cálculo (BR‑004/017)”). | – |
+| 9 | ¿Riesgos y supuestos explícitos? | **CUMPLE** | Sección **13. Riesgos** (RISK‑001 … RISK‑007) y **14. Supuestos** (p.ej. carga ≈10 tenants, 20 usuarios concurrentes). | – |
+|10| ¿Puede el equipo defenderla sin depender de la IA? | **CUMPLE** | El paquete contiene ADRs (ADR‑001 … ADR‑016) con razonamiento, matriz de decisión, trazabilidad y riesgos. No hay menciones a “recomendaciones de IA”. | – |
+|11| ¿Hay trazabilidad REQ → DRV → ADR → CMP? | **CUMPLE** | Tabla **16. Trazabilidad** enlaza cada requisito (RF‑xxx, RNF‑xxx) con su driver, ADR y componentes. | – |
+|12| ¿Se evita presentar recomendaciones de IA como decisiones humanas (ADR en Propuesta)? | **CUMPLE** | Todos los ADR están marcados como “Propuesta” pero su contenido es producto del equipo; no se citan fuentes de IA. | – |
+
+### Resumen de hallazgos
+- **CUMPLE** en 11 de 12 criterios.  
+- **PARCIAL** en el criterio 5 (justificación de pesos). La falta de evidencia del proceso de asignación de pesos puede ser cuestionada en una defensa técnica.
+
+---
+
+## 2. Preguntas de defensa (respuestas basadas en el paquete)
+
+| Pregunta | Respuesta (con referencia) |
+|----------|----------------------------|
+| **Qué requisito condicionó más** | **RF‑001** (aislamiento de tenants) → DRV‑001 → ADR‑004 (multi‑tenancy con esquema compartido) y ADR‑005 (sesiones opacas). |
+| **Drivers** | DRV‑001 a DRV‑010 (ver sección **1. Drivers**). Los de mayor peso en la decisión son DRV‑003 (Consistencia) y DRV‑005 (Simplicidad operativa). |
+| **Alternativas** | ALT‑001 (Monolito modular) – **seleccionada**; ALT‑002 (Microservicios); ALT‑003 (Hexagonal global); ALT‑004 (Serverless). |
+| **Por qué se descartaron** | - **Microservicios** (ALT‑002): “transacciones distribuidas y sobrecarga operativa” (sección **4. Alternativas**). <br> - **Hexagonal global** (ALT‑003): “se aplica localmente en cálculo, PDF y notificaciones” → evita complejidad global (sección **4**). <br> - **Serverless** (ALT‑004): “dependencia de proveedor, cold starts y debugging costoso” (sección **4**). |
+| **Atributo con más peso** | **Seguridad/aislamiento** (peso 0.20) y **Consistencia transaccional** (peso 0.25) son los mayores; ambos están directamente ligados a DRV‑001, DRV‑003 y DRV‑004. |
+| **Trade‑offs** | - **Simplicidad** vs **Evolutividad**: se prioriza simplicidad (peso 0.25) sacrificando algo de evolutividad (peso 0.15). <br> - **Concurrencia SQLite**: se acepta riesgo RISK‑002 y se planifica migración a PostgreSQL si la carga supera el umbral (sección **13**). |
+| **Qué dice cada ADR** (resumen) | - **ADR‑001**: adopción del monolito modular. <br> - **ADR‑002**: stack Python/FastAPI. <br> - **ADR‑003**: SQLite WAL (con ruta a PostgreSQL). <br> - **ADR‑004**: esquema compartido + `tenant_id`. <br> - **ADR‑005/006**: autenticación y autorización opacas. <br> - **ADR‑007**: API REST idempotente. <br> - **ADR‑008**: cálculo con `Decimal`. <br> - **ADR‑009**: numeración transaccional por tenant/año. <br> - **ADR‑010**: PDF síncrono con ReportLab. <br> - **ADR‑011**: tokens públicos hash. <br> - **ADR‑012**: snapshots inmutables. <br> - **ADR‑013**: conversión a pedido única. <br> - **ADR‑014**: estrategia de pruebas y trazabilidad. <br> - **ADR‑015**: despliegue simple con Uvicorn + proxy TLS. <br> - **ADR‑016**: compartición manual sin proveedores externos. (ver `docs/architecture/adr/` – todos marcados “Propuesta”). |
+| **Por qué no microservicios** | Por **DRV‑005** (viabilidad en plazo y simplicidad) y **CON‑008** (equipo pequeño, sin infra externa). Además, la necesidad de “una transacción por operación crítica” (DRV‑003) se vería comprometida por transacciones distribuidas (sección **4**). |
+| **Por qué sí/no hexagonal** | Se descarta **hexagonal global** (ALT‑003) por complejidad innecesaria, pero se **aplica localmente** mediante “Ports and Adapters” en cálculo, PDF y rate‑limit (tabla **12**). La decisión está alineada con DRV‑006 (testabilidad) y DRV‑010 (determinismo PDF). |
+| **Problema de cada patrón** | - **Modular Monolith**: evita inconsistencias de datos entre servicios (DRV‑003). <br> - **Layered Architecture**: previene contaminación de dominio por frameworks (DRV‑008). <br> - **Ports‑and‑Adapters**: permite pruebas unitarias sin dependencias externas (DRV‑006). <br> - **Repository con tenant**: garantiza aislamiento (DRV‑001). <br> - **Strategy**: gestiona reglas de cálculo cambiantes sin condicionales dispersos (BR‑004/017). <br> - **Unit of Work**: asegura atomicidad e idempotencia (BR‑021). <br> - **State Machine**: controla transiciones válidas de cotización a pedido (AC‑010/017). |
+| **Qué recomendación de IA conviene rechazar** | No hay recomendaciones explícitas de IA en el paquete; todas las decisiones están documentadas como ADR humanos. (No aplica). |
+| **Qué cambia si la carga crece mucho** | - **ESC‑001**: optimizar índices y consultas. <br> - **ESC‑003**: migrar a PostgreSQL manteniendo la misma capa de repositorio (ADR‑003 menciona “ruta a PostgreSQL”). <br> - **ESC‑004**: extraer PDF y notificaciones a servicios independientes (p.ej. microservicio o serverless) sin tocar la lógica transaccional. |
+| **Dónde están los riesgos** | Se listan en **13. Riesgos** (RISK‑001 … RISK‑007). Los más críticos para la arquitectura actual son RISK

@@ -1,0 +1,57 @@
+flowchart TB
+    subgraph API["CMP-001 API"]
+        R[FastAPI routers]
+        E[problem+json errors]
+    end
+    subgraph APP["Capa de aplicación"]
+        AUTH[CMP-002 Identity]
+        TEN[CMP-003 Tenant]
+        CAT[CMP-004 Catalog]
+        CUS[CMP-005 Customer]
+        QUO[CMP-006 Quoting]
+        SHA[CMP-009 Sharing]
+        PUB[CMP-010 Public portal]
+        ORD[CMP-011 Order]
+        AUD[CMP-012 Audit/Reporting]
+    end
+    subgraph DOM["Dominio"]
+        CAL[CMP-007 Calculation]
+        SM[StateMachine]
+        MONEY[Money]
+        TOK[Token]
+        NUM[Numbering]
+    end
+    subgraph INF["Infraestructura"]
+        REPO[Repositorios SQLAlchemy]
+        PDF[CMP-008 PDF ReportLab]
+        RL[Rate limiter]
+        IDEM[Idempotencia/Login attempts]
+        LOG[Logging/Audit sink]
+        DB[(SQLite WAL)]
+    end
+
+    R --> AUTH & TEN & CAT & CUS & QUO & SHA & PUB & ORD & AUD
+    E --> R
+    AUTH --> REPO
+    AUTH --> IDEM
+    TEN --> REPO
+    CAT --> REPO
+    CUS --> REPO
+    QUO --> CAL
+    QUO --> SM
+    QUO --> MONEY
+    QUO --> NUM
+    QUO --> REPO
+    QUO --> PDF
+    SHA --> TOK
+    SHA --> REPO
+    SHA --> IDEM
+    PUB --> TOK
+    PUB --> RL
+    PUB --> REPO
+    ORD --> REPO
+    AUD --> LOG
+    REPO --> DB
+    PDF --> DB
+    RL --> DB
+    IDEM --> DB

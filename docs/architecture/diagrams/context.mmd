@@ -1,0 +1,17 @@
+C4Context
+    title Cotización Express — Contexto del sistema (SPEC-001 v0.3)
+    Person(platform, "Administrador de Plataforma", "Crea tenants y primer Admin")
+    Person(admin, "Administrador de Empresa", "Configura tenant, catálogo, usuarios y ve todas las cotizaciones")
+    Person(seller, "Vendedor", "Crea, edita, emite y comparte cotizaciones propias")
+    Person(client, "Cliente", "Abre el enlace público y responde/acepta/rechaza")
+    System(app, "Cotización Express", "SPA + API + SQLite; alcance P0/P1 de SPEC-001 v0.3")
+    System_Ext(browser, "Navegador del cliente", "Canal manual de entrega del enlace y PDF")
+
+    Rel(platform, app, "Alta de tenant y Admin", "HTTPS")
+    Rel(admin, app, "Administra tenant", "HTTPS")
+    Rel(seller, app, "Gestiona cotizaciones", "HTTPS")
+    Rel(app, browser, "Entrega URL pública / PDF", "manual")
+    Rel(client, browser, "Abre enlace y responde", "HTTPS")
+    Rel(browser, app, "Consulta pública con token", "HTTPS")
+
+    UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="1")

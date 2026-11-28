@@ -1,0 +1,39 @@
+erDiagram
+    TENANTS ||--o{ USERS : "tenant_id"
+    TENANTS ||--o{ TENANT_SETTINGS : "tenant_id"
+    TENANTS ||--o{ CUSTOMERS : "tenant_id"
+    TENANTS ||--o{ CATEGORIES : "tenant_id"
+    TENANTS ||--o{ CATALOG_ITEMS : "tenant_id"
+    TENANTS ||--o{ TAXES : "tenant_id"
+    TENANTS ||--o{ NUMBERING_SEQUENCES : "tenant_id"
+    TENANTS ||--o{ QUOTE_BASES : "tenant_id"
+    TENANTS ||--o{ AUDIT_LOGS : "tenant_id"
+
+    USERS ||--o{ SESSIONS : "user_id"
+    USERS ||--o{ PASSWORD_RESET_TOKENS : "user_id"
+    QUOTE_BASES ||--|{ QUOTE_VERSIONS : "base_id"
+    QUOTE_VERSIONS ||--|| QUOTE_SNAPSHOTS : "quote_version_id"
+    QUOTE_VERSIONS ||--|{ QUOTE_LINES : "quote_version_id"
+    QUOTE_VERSIONS ||--o{ QUOTE_ADDITIONALS : "quote_version_id"
+    QUOTE_VERSIONS ||--|| QUOTE_DOCUMENTS : "quote_version_id"
+    QUOTE_VERSIONS ||--o{ PUBLIC_TOKENS : "quote_version_id"
+    QUOTE_VERSIONS ||--o{ SHARING_RECORDS : "quote_version_id"
+    QUOTE_VERSIONS ||--o{ VIEW_EVENTS : "quote_version_id"
+    QUOTE_VERSIONS ||--o{ STATE_EVENTS : "quote_version_id"
+    QUOTE_VERSIONS ||--o{ RESPONSES : "quote_version_id"
+    QUOTE_VERSIONS ||--o| ORDERS : "quote_version_id"
+    ORDERS ||--o{ ORDER_EVENTS : "order_id"
+    PUBLIC_TOKENS ||--o{ RESPONSES : "public_token_id"
+
+    IDEMPOTENCY_RECORDS {
+        string scope PK
+        string idempotency_key PK
+        string endpoint
+        string response_json
+    }
+    LOGIN_ATTEMPTS {
+        string email_hash PK
+        string ip_bucket PK
+        string window_start PK
+        int attempt_count
+    }

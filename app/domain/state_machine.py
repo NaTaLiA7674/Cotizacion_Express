@@ -1,0 +1,43 @@
+from app.domain.errors import InvalidStateTransition
+
+BORRADOR = "BORRADOR"
+EMITIDA = "EMITIDA"
+ENVIADA = "ENVIADA"
+VISTA = "VISTA"
+ACEPTADA = "ACEPTADA"
+RECHAZADA = "RECHAZADA"
+AJUSTE_SOLICITADO = "AJUSTE_SOLICITADO"
+VENCIDA = "VENCIDA"
+REEMPLAZADA = "REEMPLAZADA"
+ANULADA = "ANULADA"
+CONVERTIDA = "CONVERTIDA"
+
+ALLOWED = {
+    BORRADOR: {EMITIDA, ANULADA},
+    EMITIDA: {ENVIADA, ANULADA},
+    ENVIADA: {VISTA, ACEPTADA, RECHAZADA, AJUSTE_SOLICITADO, VENCIDA, REEMPLAZADA, ANULADA, BORRADOR},
+    VISTA: {ACEPTADA, RECHAZADA, AJUSTE_SOLICITADO, VENCIDA, REEMPLAZADA, ANULADA, BORRADOR},
+    RECHAZADA: {REEMPLAZADA, ANULADA, BORRADOR},
+    VENCIDA: {REEMPLAZADA, ANULADA, BORRADOR},
+    AJUSTE_SOLICITADO: {REEMPLAZADA, ANULADA, BORRADOR},
+    ACEPTADA: {CONVERTIDA},
+    REEMPLAZADA: set(),
+    ANULADA: set(),
+    CONVERTIDA: set(),
+}
+
+REPLACEABLE = {ENVIADA, VISTA, RECHAZADA, VENCIDA, AJUSTE_SOLICITADO}
+COMMITABLE_STATES = REPLACEABLE | {EMITIDA}
+
+
+def assert_transition(current: str, target: str) -> None:
+    if target not in ALLOWED.get(current, set()):
+        raise InvalidStateTransition(f"Transición inválida: {current} -> {target}")
+
+
+def is_replaceable(current: str) -> bool:
+    return current in REPLACEABLE
+
+
+def can_create_new_version(current: str) -> bool:
+    return current in REPLACEABLE

@@ -1,0 +1,20 @@
+C4Container
+    title Cotización Express — Contenedores (SPEC-001 v0.3)
+
+    Person(user, "Usuario interno / Cliente")
+    Container(spa, "Frontend SPA", "React 18, TypeScript, Vite", "Interfaz web; sesión en cookie HttpOnly, CSRF en header")
+    Container(api, "API monolítica", "Python 3.11, FastAPI", "REST /api/v1 y /public/v1; reglas, permisos, auditoría")
+    Container(db, "Base de datos", "SQLite WAL", "Tenants, cotizaciones, snapshots, sesiones, tokens y auditoría")
+    Container(calc, "Motor de cálculo", "Python Decimal", "Subtotales, descuentos, impuestos y totales; sin DB")
+    Container(pdf, "Generador de PDF", "ReportLab", "Render síncrono de versión oficial; BLOB en DB")
+    Container(rate, "Rate limiter", "SQLite + middleware", "Login y portal público; sin IP completa")
+
+    Rel(user, spa, "Usa", "HTTPS")
+    Rel(spa, api, "JSON, X-CSRF-Token", "HTTPS")
+    Rel(api, db, "SQL", "SQLAlchemy 2")
+    Rel(api, calc, "Calcula", "in-process")
+    Rel(api, pdf, "Renderiza", "in-process")
+    Rel(pdf, db, "Guarda PDF + hash", "misma transacción")
+    Rel(api, rate, "Verifica límites", "in-process")
+
+    UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="1")

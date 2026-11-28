@@ -1,0 +1,118 @@
+Estas son las respuestas del humano a OPEN-Q-001..010. Úsalas para redactar el documento oficial docs/spec.md y actualizar docs/open-questions.md. No inventes decisiones adicionales; si algo queda abierto, regístralo como nueva OPEN-Q.
+
+Respuestas:
+OPEN-Q-001: ¿Multi-tenant o una instancia por negocio? (crítica)
+
+Decisión: Multi-tenant con base de datos compartida y esquema compartido. Cada tabla de negocio lleva tenant_id (organización), y el aislamiento se aplica en la capa de datos.
+
+Justificación:
+
+El enunciado exige servir a "distintos tipos de negocios" y ser flexible por sector. Una instancia por negocio multiplica el costo operativo (despliegues, migraciones, monitoreo) sin aportar valor en esta etapa.
+Con tenant_id desde el día uno, evitamos una migración muy costosa después. 
+OPEN-Q-002: ¿Una moneda o varias? ¿Idiomas?
+
+Decisión:
+
+Moneda: una moneda por cotización, configurable por negocio (moneda base del tenant, por ejemplo COP). Sin conversión de tipo de cambio en el MVP.
+Idioma: interfaz y documentos en español en el MVP, pero con la capa de textos externalizada (i18n) para agregar idiomas después.
+
+Justificación: Multi-moneda con conversión introduce tasas de cambio, fechas de corte y reglas de redondeo que no aparecen en los requisitos. Una moneda por cotización cubre el caso común sin ese costo. 
+OPEN-Q-003: Reglas de vencimiento (crítica)
+
+Decisión:
+
+Cada cotización tiene issue_date y valid_until. La vigencia se define en días calendario desde la fecha de envío, con un valor por defecto configurable por tenant (propuesta: 15 días) y editable por cotización.
+Una cotización pasa a Vencida automáticamente si, a las 23:59:59 de valid_until (zona horaria del tenant), sigue en estado Enviada o Vista.
+Una cotización en Borrador no vence; la vigencia se fija en el momento del envío.
+Un trabajo programado (job diario, idempotente) hace la transición. Adicionalmente, el sistema evalúa el estado al consultar, para no mostrar datos desactualizados si el job se retrasa.
+Una cotización vencida no se puede aceptar. Para retomarla, se reactiva creando una nueva versión con nueva vigencia (ver OPEN-Q-008).
+
+Justificación: Reglas explícitas y deterministas evitan disputas comerciales ("¿aún era válida?") y hacen el comportamiento testeable. 
+OPEN-Q-004: ¿Qué genera la conversión a pedido? (crítica)
+
+Decisión: La conversión crea un documento nuevo e independiente de tipo Pedido / Orden de servicio (entidad Order), con una copia congelada (snapshot) de las líneas, precios, impuestos y totales de la cotización aceptada, más una referencia a la cotización de origen.
+
+Reglas:
+
+Solo se puede convertir una cotización en estado Aceptada.
+La conversión es única: una cotización genera como máximo un pedido (restricción de unicidad en BD, y operación idempotente).
+Tras convertir, la cotización pasa a Convertida y queda de solo lectura.
+El pedido tiene su propio ciclo de estados simple: Pendiente → En proceso → Completado / Cancelado.
+La conversión es configurable por tenant (se puede desactivar si el negocio no la necesita, como dice el enunciado: "cuando el negocio lo requiera").
+El pedido no genera factura ni asientos contables (límite explícito del alcance).
+
+Justificación: El snapshot evita que cambios posteriores del catálogo alteren lo que el cliente aceptó. Un documento separado permite que el pedido evolucione sin contaminar el historial comercial. 
+OPEN-Q-005: ¿Bot de Telegram centralizado o por negocio?
+
+Decisión: Bot centralizado de la plataforma en el MVP. La separación entre negocios se hace por contexto (enlace/código de vinculación), no por bot.
+
+Justificación: Un bot por negocio exige que cada administrador cree el bot, gestione tokens y los almacene de forma segura, lo que complica el onboarding. El bot centralizado es mucho más simple de operar. Como contrapartida, la marca visible del bot es la de la plataforma. 
+OPEN-Q-006: ¿Otros medios de envío en la primera versión?
+
+Decisión: El MVP incluye Telegram + enlace público seguro + descarga de PDF. Se agrega correo electrónico como segundo canal solo si el tiempo lo permite (marcado como "debería", no "debe"). WhatsApp queda fuera del MVP.
+
+Justificación: El enunciado exige Telegram y habla de "otros medios que se integren" sin exigirlos. El enlace público cubre WhatsApp, SMS y cualquier otro canal de forma manual (el vendedor lo pega donde quiera), sin integrar APIs de terceros con costo y aprobación. 
+OPEN-Q-007: ¿Qué evidencia habilita el estado Vista?
+
+Decisión: El estado Vista se activa únicamente cuando el cliente abre el enlace público de la cotización (primera carga de la página). Se registra la primera vista y se acumulan vistas posteriores como datos informativos.
+
+Lo que NO cuenta como evidencia:
+
+Que el mensaje de Telegram haya sido entregado o leído (la API de bots no ofrece confirmación de lectura confiable).
+Descargas de PDF sin pasar por el enlace.
+Aperturas de bots, prefetch o previsualizaciones automáticas de enlaces (Telegram genera previews que podrían generar falsos positivos; se mitiga filtrando user-agents de bots y requiriendo una carga real de la página).
+
+Reglas:
+
+La transición es Enviada → Vista, solo hacia adelante. No retrocede.
+Se guarda first_viewed_at, view_count y last_viewed_at.
+Si la evidencia no está disponible (por ejemplo, el cliente recibió solo el PDF), la cotización permanece en Enviada, que es lo que el enunciado contempla: "vista si se dispone de esa evidencia".
+La UI debe aclarar que "Vista" es un indicador aproximado, no una prueba legal. 
+OPEN-Q-008: ¿Un ajuste vuelve a borrador o crea versión v2? (crítica)
+
+Decisión: Crea una nueva versión (v2, v3…) como un nuevo borrador vinculado. Nunca se modifica una cotización ya enviada.
+
+Reglas:
+
+Una cotización enviada es inmutable (contenido, precios, totales). Esto es lo que garantiza trazabilidad: lo que el cliente vio es lo que quedó registrado.
+Cuando el cliente solicita un ajuste, la versión original pasa a Ajuste solicitado (o equivalente) y luego a Reemplazada cuando se emite la nueva.
+La nueva versión copia el contenido de la anterior como Borrador, conserva el mismo número base (COT-2026-0042) y agrega sufijo de versión (-v2), y enlaza con previous_version_id.
+Al enviar la v2, la v1 queda archivada como histórica y su enlace público muestra un aviso con redirección a la versión vigente.
+Los comentarios del cliente quedan asociados a la versión que los originó.
+
+Justificación: Volver a borrador sobre el mismo registro destruye el historial y genera disputas ("yo acepté otro precio"). Con versiones, el seguimiento y los reportes se mantienen íntegros. 
+OPEN-Q-009: ¿Impuestos y descuentos por ítem o por subtotal?
+
+Decisión: Soportar ambos niveles, con un orden de cálculo fijo y documentado.
+
+Descuento: por línea (porcentaje o valor fijo) y un descuento global opcional sobre el subtotal.
+Impuestos: por línea (cada producto/servicio tiene su tarifa configurada en el catálogo, por ejemplo IVA 19 %, 5 % o exento).
+Costos adicionales (transporte, instalación, etc.): líneas especiales a nivel de cotización, con su propio tratamiento tributario configurable.
+
+Orden de cálculo (propuesto como regla de negocio única):
+
+Total de línea = cantidad × precio unitario.
+Se aplica el descuento de línea.
+Se prorratea el descuento global entre las líneas proporcionalmente a su base.
+Se calcula el impuesto de cada línea sobre su base ya descontada.
+Se suman costos adicionales (con su impuesto, si aplica).
+Total = base neta + impuestos + adicionales.
+
+Justificación: Los impuestos por línea son necesarios porque en un mismo documento pueden convivir bienes gravados, exentos y servicios con tarifas distintas. Prorratear el descuento global mantiene correcta la base de cada impuesto. 
+OPEN-Q-010: Usuarios concurrentes esperados
+
+Decisión: Dimensionar para el MVP con estos supuestos, que se tratan como requisitos no funcionales explícitos y revisables:
+
+Métrica	Objetivo MVP
+Negocios (tenants) activos	hasta 100
+Usuarios totales	hasta 1.000
+Usuarios concurrentes (pico)	50 a 100
+Cotizaciones por tenant al mes	hasta 500
+Visitas al enlace público (clientes)	picos de 200 concurrentes
+
+Metas de rendimiento:
+
+Operaciones de API habituales: p95 < 500 ms.
+Cálculo de cotización: < 200 ms.
+Generación de PDF: < 5 s (en tarea asíncrona si se supera).
+Disponibilidad objetivo: 99,5 %.
