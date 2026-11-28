@@ -3,7 +3,12 @@ const moneyFormatters = new Map<string, Intl.NumberFormat>();
 function formatter(currency: string): Intl.NumberFormat {
   const existing = moneyFormatters.get(currency);
   if (existing) return existing;
-  const created = new Intl.NumberFormat('es-CO', { style: 'currency', currency });
+  const created = new Intl.NumberFormat('es-CO', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
   moneyFormatters.set(currency, created);
   return created;
 }
