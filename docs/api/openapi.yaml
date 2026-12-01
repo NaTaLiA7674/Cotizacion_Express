@@ -1760,7 +1760,7 @@ paths:
     post:
       tags:
       - telegram
-      summary: Mini App Session
+      summary: Miniapp Session
       operationId: API-053
       requestBody:
         content:
@@ -1786,7 +1786,7 @@ paths:
     post:
       tags:
       - telegram
-      summary: Mini App Link
+      summary: Miniapp Link
       operationId: API-054
       requestBody:
         content:
@@ -1810,9 +1810,9 @@ paths:
       parameters:
       - name: X-CSRF-Token
         in: header
+        description: Token CSRF igual a la cookie csrf
         required: true
-        schema:
-          type: string
+        schema: *id002
   /telegram/webhook:
     post:
       tags:
@@ -3016,6 +3016,41 @@ components:
       - deep_link
       - expires_at
       title: TelegramLinkView
+    TelegramMiniAppLinkResponse:
+      properties:
+        linked:
+          type: boolean
+          title: Linked
+      type: object
+      required:
+      - linked
+      title: TelegramMiniAppLinkResponse
+    TelegramMiniAppSessionRequest:
+      properties:
+        initData:
+          type: string
+          title: Initdata
+      type: object
+      required:
+      - initData
+      title: TelegramMiniAppSessionRequest
+    TelegramMiniAppSessionResponse:
+      properties:
+        csrf_token:
+          type: string
+          title: Csrf Token
+        role:
+          type: string
+          title: Role
+        tenant_id:
+          type: string
+          title: Tenant Id
+      type: object
+      required:
+      - csrf_token
+      - role
+      - tenant_id
+      title: TelegramMiniAppSessionResponse
     TelegramSendView:
       properties:
         share_id:
@@ -3053,41 +3088,6 @@ components:
       required:
       - status
       title: TelegramStatus
-    TelegramMiniAppSessionRequest:
-      properties:
-        initData:
-          type: string
-          title: Initdata
-      type: object
-      required:
-      - initData
-      title: TelegramMiniAppSessionRequest
-    TelegramMiniAppSessionResponse:
-      properties:
-        csrf_token:
-          type: string
-          title: Csrf Token
-        role:
-          type: string
-          title: Role
-        tenant_id:
-          type: string
-          title: Tenant Id
-      type: object
-      required:
-      - csrf_token
-      - role
-      - tenant_id
-      title: TelegramMiniAppSessionResponse
-    TelegramMiniAppLinkResponse:
-      properties:
-        linked:
-          type: boolean
-          title: Linked
-      type: object
-      required:
-      - linked
-      title: TelegramMiniAppLinkResponse
     TelegramWebhookResponse:
       properties:
         ok:
