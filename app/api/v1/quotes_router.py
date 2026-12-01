@@ -214,6 +214,17 @@ def public_link(
     return PublicLinkView(**service.create_public_link(context, quote_id, payload.reason))
 
 
+@router.get("/quotes/{quote_id}/sharing-history")
+def sharing_history(
+    quote_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    context=Depends(get_internal_context),
+) -> list[dict]:
+    service = SharingService(db, request.app.state.settings.public_base_url)
+    return service.history(context, quote_id)
+
+
 @router.post("/quotes/{quote_id}/responses", operation_id="API-034")
 def manual_response(
     quote_id: str,
@@ -324,8 +335,32 @@ def update_order(
 
 
 @router.get("/reports/quote-metrics", operation_id="API-039")
-def metrics(db: Session = Depends(get_db), context=Depends(get_internal_context)) -> dict:
-    return ReportService(db).quote_metrics(context.tenant_id)
+def metrics(
+    from_date: str | None = None,
+    to_date: str | None = None,
+    customer_id: str | None = None,
+    seller_id: str | None = None,
+    status: str | None = None,
+    min_total: int | None = None,
+    max_total: int | None = None,
+    page: int = 1,
+    page_size: int = 50,
+    db: Session = Depends(get_db),
+    context=Depends(get_internal_context),
+) -> dict:
+    effective_seller = seller_id if context.is_admin else context.user_id
+    return ReportService(db).quote_metrics(
+        context.tenant_id,
+        seller_id=effective_seller,
+        date_from=from_date,
+        date_to=to_date,
+        customer_id=customer_id,
+        status=status,
+        min_total=min_total,
+        max_total=max_total,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.get("/audit-events", operation_id="API-047")

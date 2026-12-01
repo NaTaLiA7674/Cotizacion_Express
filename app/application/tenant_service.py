@@ -24,23 +24,23 @@ def decode_logo(logo: str) -> tuple[bytes, str]:
     try:
         raw = base64.b64decode(logo, validate=True)
     except (binascii.Error, ValueError):
-        raise ValidationError("Logo base64 inválido") from None
+        raise ValidationError("Logo base64 inválido", field="logo", code="INVALID_LOGO") from None
     if len(raw) > 2 * 1024 * 1024:
-        raise ValidationError("Logo mayor a 2 MB")
+        raise ValidationError("Logo mayor a 2 MB", field="logo", code="LOGO_TOO_LARGE")
     if raw.startswith(b"\x89PNG\r\n\x1a\n"):
         mime = "image/png"
     elif raw.startswith(b"\xff\xd8\xff"):
         mime = "image/jpeg"
     else:
-        raise ValidationError("Logo debe ser PNG o JPG")
+        raise ValidationError("Logo debe ser PNG o JPG", field="logo", code="INVALID_LOGO_TYPE")
     try:
         with Image.open(BytesIO(raw)) as image:
             if max(image.size) > 2000:
-                raise ValidationError("Logo mayor a 2000 px")
+                raise ValidationError("Logo mayor a 2000 px", field="logo", code="LOGO_TOO_LARGE")
     except ValidationError:
         raise
     except Exception:
-        raise ValidationError("Logo inválido") from None
+        raise ValidationError("Logo inválido", field="logo", code="INVALID_LOGO") from None
     return raw, mime
 
 
@@ -122,6 +122,12 @@ class TenantService:
         ).mappings().first()
         if not tenant or not config:
             raise NotFoundError("Configuración no encontrada")
+        template = self.db.execute(
+            select(models.quote_template.c.template_key).where(
+                models.quote_template.c.tenant_id == tenant_id,
+                models.quote_template.c.is_active == 1,
+            )
+        ).scalar_one_or_none()
         return {
             "razon_social": tenant["razon_social"],
             "nit": tenant["nit"],
@@ -138,6 +144,9 @@ class TenantService:
             "currency": config["currency"],
             "timezone": config["timezone"],
             "conversion_enabled": bool(config["conversion_enabled"]),
+            "pricing_rules_json": config.get("pricing_rules_json", "{}"),
+            "pricing_rules_version": config.get("pricing_rules_version", "v1"),
+            "default_template_key": template or "default",
         }
 
     def update_settings(self, context: TenantContext, payload: Any) -> dict:
@@ -146,6 +155,7 @@ class TenantService:
         values.pop("identificacion", None)
         if "days_valid" in values and not 1 <= values["days_valid"] <= 90:
             raise ValidationError("days_valid debe estar entre 1 y 90")
+        template_key = values.pop("default_template_key", None)
         tenant_updates = {key: values.pop(key) for key in ("razon_social", "email_contacto", "telefono_contacto", "direccion", "contacto_nombre") if key in values}
         if "identificacion" in payload.model_fields_set:
             tenant_updates["nit"] = payload.identificacion
@@ -163,8 +173,26 @@ class TenantService:
                 .where(models.tenant_settings.c.tenant_id == context.tenant_id)
                 .values(**values)
             )
+        if template_key:
+            now = utc_now()
+            self.db.execute(
+                update(models.quote_template)
+                .where(models.quote_template.c.tenant_id == context.tenant_id)
+                .values(is_active=0, updated_at=now)
+            )
+            self.db.execute(
+                models.quote_template.insert().prefix_with("OR REPLACE").values(
+                    tenant_id=context.tenant_id,
+                    template_key=template_key,
+                    name=template_key,
+                    config_json="{}",
+                    is_active=1,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
         AuditService(AuditRepository(self.db), context.correlation_id).record(
-            context, "TENANT_SETTINGS_UPDATED", "tenant_settings", context.tenant_id, after=values
+            context, "TENANT_SETTINGS_UPDATED", "tenant_settings", context.tenant_id, after={**values, "default_template_key": template_key}
         )
         self.db.commit()
         return self.get_settings(context.tenant_id)

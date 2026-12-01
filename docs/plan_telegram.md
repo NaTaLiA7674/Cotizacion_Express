@@ -126,3 +126,21 @@ Variables: `TELEGRAM_ENABLED` (por defecto `false`), `TELEGRAM_BOT_TOKEN`, `TELE
 1. En Telegram, abrir `@BotFather` → `/newbot` → elegir nombre y usuario (termina en `bot`).
 2. Guardar el token **solo** en el `.env` local (nunca en el repositorio ni en el chat con los agentes).
 3. Instalar Telegram en el celular con el que harás la demo y probar el enlace de vinculación.
+
+## 11. Ampliación CR-013 — Telegram como interfaz principal
+
+La instrucción posterior del solicitante amplía el alcance de CR-012 y reemplaza las exclusiones incompatibles del §2: los usuarios del negocio deben poder completar el flujo desde Telegram. Para las tareas visuales se reutiliza la SPA como Telegram Mini App; no se duplica la lógica de negocio en el bot.
+
+- El bot publica un botón de menú y `/start` abre la Mini App en un origen público HTTPS.
+- La primera autenticación ocurre dentro de la Mini App con las credenciales del usuario. El backend valida `initData` y vincula la cuenta autenticada al chat; las aperturas siguientes crean una sesión desde `initData` firmado.
+- `/nueva`, `/mis_cotizaciones` y `/configurar` ofrecen accesos directos a las rutas de la Mini App sujetas a los mismos permisos del backend.
+- La Mini App conserva las pantallas existentes para perfil, usuarios, catálogo, clientes, cotizaciones, PDF, pedidos e informes. El bot conserva las respuestas y la entrega de cotizaciones.
+- No se considera cumplido el uso desde Telegram si `TELEGRAM_MINI_APP_URL` no está configurada con HTTPS. Para desarrollo local se requiere un túnel HTTPS al frontend.
+
+### Criterios de aceptación CR-013
+
+| AC | Qué se verifica |
+|---|---|
+| AC-TG-006 | `/start` y el botón de menú abren la Mini App configurada; `/nueva` y `/configurar` abren la ruta apropiada. |
+| AC-TG-007 | Primer inicio de sesión desde la Mini App vincula únicamente la cuenta autenticada; `initData` inválido no autentica; sesión posterior se establece con cookies HttpOnly y CSRF. |
+| AC-TG-008 | Las funciones de la SPA están disponibles dentro de Telegram y continúan sujetas a roles y aislamiento por tenant del backend. |

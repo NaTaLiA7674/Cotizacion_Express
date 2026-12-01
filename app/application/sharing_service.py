@@ -144,6 +144,15 @@ class SharingService:
                     )
                     .values(status="REEMPLAZADA", version=int(previous["version"]) + 1, updated_at=utc_now())
                 )
+                self.db.execute(
+                    update(models.public_tokens)
+                    .where(
+                        models.public_tokens.c.tenant_id == context.tenant_id,
+                        models.public_tokens.c.quote_version_id == previous_id,
+                        models.public_tokens.c.revoked_at.is_(None),
+                    )
+                    .values(state="REVOKED", revoked_at=utc_now())
+                )
             elif previous["status"] in {ACEPTADA, CONVERTIDA}:
                 skipped = "PREVIOUS_ACCEPTED"
         now = utc_now()
@@ -206,3 +215,28 @@ class SharingService:
             "replacement_skipped_reason": skipped,
             "provider_verified": False,
         }
+
+    def history(self, context: TenantContext, quote_id: str) -> list[dict]:
+        quote = self._quote(context.tenant_id, quote_id)
+        self._assert_owner(context, quote)
+        rows = self.db.execute(
+            select(models.sharing_records)
+            .where(
+                models.sharing_records.c.tenant_id == context.tenant_id,
+                models.sharing_records.c.quote_version_id == quote_id,
+            )
+            .order_by(models.sharing_records.c.shared_at.desc())
+        ).mappings().all()
+        return [
+            {
+                "id": row["id"],
+                "channel": row["channel"],
+                "recipient": row["recipient"],
+                "actor_id": row["actor_id"],
+                "shared_at": row["shared_at"],
+                "provider_verified": bool(row["provider_verified"]),
+                "replacement_skipped_reason": row["replacement_skipped_reason"],
+                "note": row["note"],
+            }
+            for row in rows
+        ]

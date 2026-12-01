@@ -17,6 +17,7 @@ from app.api.v1.platform_router import router as platform_router
 from app.api.v1.quotes_router import router as quotes_router
 from app.api.v1.telegram_router import router as telegram_router
 from app.api.v1.tenant_router import router as tenant_router
+from app.application.expiration_worker import expiration_loop
 from app.application.telegram_service import TelegramService
 from app.infrastructure.db import models
 from app.infrastructure.db.session import SessionLocal
@@ -82,13 +83,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         task = None
+        stop_event = asyncio.Event()
+        expiration_task = asyncio.create_task(expiration_loop(stop_event))
+        if active_settings.telegram_enabled:
+            if not active_settings.telegram_mini_app_url:
+                logger.warning("TELEGRAM_MINI_APP_URL no configurada; el bot no podrá abrir la Mini App")
+            try:
+                port = getattr(app.state, "telegram_port", None) or HttpxTelegram(active_settings.telegram_bot_token.get_secret_value())
+                with SessionLocal() as db:
+                    TelegramService(db, active_settings, port).register_commands()
+            except Exception:
+                logger.exception("No se pudo registrar comandos de Telegram")
         if active_settings.telegram_enabled and active_settings.telegram_mode == "polling":
             task = asyncio.create_task(_poll_telegram(app, active_settings))
         yield
-        if task:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
+        stop_event.set()
+        for current in (task, expiration_task):
+            if current:
+                current.cancel()
+                with suppress(asyncio.CancelledError):
+                    await current
 
     app = FastAPI(
         title="Cotización Express API",
@@ -141,7 +155,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "API-002", "API-006", "API-008", "API-010", "API-011", "API-013", "API-015",
             "API-017", "API-019", "API-020", "API-022", "API-024", "API-026", "API-027",
             "API-028", "API-029", "API-030", "API-033", "API-034", "API-035", "API-040",
-            "API-045", "API-046", "API-049", "API-050", "API-051",
+            "API-045", "API-046", "API-049", "API-050", "API-051", "API-054",
         }
         headers = {
             "Idempotency-Key": {"description": "Clave única del cliente", "required": True, "schema": {"type": "string"}},

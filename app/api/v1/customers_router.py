@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_internal_context
@@ -59,3 +59,23 @@ def update_customer(
         lambda: service.update(context, customer_id, payload),
     )
     return CustomerView(**result)
+
+
+@router.delete("/{customer_id}", status_code=204)
+def delete_customer(
+    customer_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    context=Depends(get_internal_context),
+) -> Response:
+    key = require_idempotency_key(request)
+    scope = idempotency_scope(context, "API-016", key)
+    service = CustomerService(db)
+    IdempotencyService(db).execute(
+        "API-016",
+        scope,
+        key,
+        {"customer_id": customer_id},
+        lambda: service.delete(context, customer_id) or {"deleted": True},
+    )
+    return Response(status_code=204)

@@ -39,6 +39,14 @@ class QuoteLineView(BaseModel):
     tax_rate: str
 
 
+class QuoteWarning(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    message: str
+    field: str | None = None
+
+
 class QuoteVersionView(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -62,6 +70,7 @@ class QuoteVersionView(BaseModel):
     has_pdf: bool = False
     public_token_state: str | None = None
     global_discount_bp: int = 0
+    warnings: list[QuoteWarning] = Field(default_factory=list)
 
 
 class Page(BaseModel, Generic[T]):

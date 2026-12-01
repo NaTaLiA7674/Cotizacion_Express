@@ -4,6 +4,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.application.audit_service import AuditService
+from app.application.expiration_service import expire_quote_if_due
 from app.application.tenant_context import TenantContext
 from app.domain.errors import ConflictError, NotFoundError, TokenInvalid
 from app.domain.state_machine import (
@@ -32,13 +33,24 @@ class PublicQuoteService:
         row = self.db.execute(
             select(models.public_tokens).where(
                 models.public_tokens.c.token_hash == TokenService.sha256(token),
-                models.public_tokens.c.state == "ENABLED",
                 models.public_tokens.c.revoked_at.is_(None),
-                models.public_tokens.c.expires_at_read > utc_now(),
             )
         ).mappings().first()
         if not row:
-            raise TokenInvalid("Enlace inválido o vencido")
+            raise TokenInvalid("Enlace invǭlido o vencido")
+        if row["state"] != "ENABLED" or row["expires_at_read"] <= utc_now():
+            raise TokenInvalid("Enlace invǭlido o vencido")
+        quote = self.db.execute(
+            select(models.quote_versions).where(
+                models.quote_versions.c.tenant_id == row["tenant_id"],
+                models.quote_versions.c.id == row["quote_version_id"],
+            )
+        ).mappings().first()
+        if quote and expire_quote_if_due(self.db, quote, correlation_id="public-read"):
+            self.db.commit()
+            raise TokenInvalid("Enlace invǭlido o vencido")
+        if row["expires_at_action"] <= utc_now():
+            return row
         return row
 
     def quote(self, token: str) -> dict:
@@ -64,6 +76,15 @@ class PublicQuoteService:
         snapshot = json.loads(snapshot_row)
         now = utc_now()
         valid_until = quote["valid_until"] or token_row["expires_at_action"]
+        if quote["status"] in {ENVIADA, VISTA} and valid_until <= now:
+            if expire_quote_if_due(self.db, quote, correlation_id="public-read"):
+                self.db.commit()
+                quote = self.db.execute(
+                    select(models.quote_versions).where(
+                        models.quote_versions.c.tenant_id == token_row["tenant_id"],
+                        models.quote_versions.c.id == token_row["quote_version_id"],
+                    )
+                ).mappings().first()
         active = valid_until > now and quote["status"] in COMMITABLE_STATES
         qualified = "VALID" if active else "EXPIRED"
         self.db.execute(
@@ -135,7 +156,7 @@ class PublicQuoteService:
     ) -> dict:
         token_row = self._token(token) if token else None
         tenant_id = token_row["tenant_id"] if token_row else (tenant_id or (context.tenant_id if context else None))
-        quote_id = quote_id or token_row["quote_version_id"]
+        quote_id = quote_id or (token_row["quote_version_id"] if token_row else None)
         if not tenant_id or not quote_id:
             raise NotFoundError("Cotización no encontrada")
         quote = self.db.execute(
@@ -145,10 +166,22 @@ class PublicQuoteService:
         ).mappings().first()
         if not quote:
             raise NotFoundError("Cotización no encontrada")
+        if not token_row and context:
+            if not context.is_admin and quote["seller_id"] != context.user_id:
+                raise ConflictError("La cotización pertenece a otro vendedor")
         if token_row and token_row["expires_at_action"] <= utc_now():
+            expire_quote_if_due(self.db, quote, correlation_id="public-response")
+            self.db.commit()
             raise ConflictError("El enlace ya no permite responder")
+        valid_until = quote.get("valid_until") or (token_row["expires_at_action"] if token_row else None)
+        if quote["status"] in {ENVIADA, VISTA} and valid_until and valid_until <= utc_now():
+            expire_quote_if_due(self.db, quote, correlation_id="public-response")
+            self.db.commit()
+            quote = self.db.execute(select(models.quote_versions).where(models.quote_versions.c.tenant_id == tenant_id, models.quote_versions.c.id == quote_id)).mappings().first()
         if quote["status"] not in COMMITABLE_STATES:
             raise ConflictError("La cotización ya fue respondida o no admite respuesta")
+        if response_type in {"RECHAZAR", "AJUSTAR"} and not (note and note.strip()):
+            raise ConflictError("Debe indicar un motivo", field="note", code="NOTE_REQUIRED")
         target = TARGETS[response_type]
         assert_transition(quote["status"], target)
         now = occurred_at or utc_now()
@@ -164,7 +197,7 @@ class PublicQuoteService:
                 type=response_type,
                 source="PUBLIC" if token_row else "MANUAL",
                 channel=channel,
-                note=note,
+                note=note.strip() if note else None,
                 occurred_at=now,
                 idempotency_key=key_hash,
                 created_at=utc_now(),

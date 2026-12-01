@@ -10,6 +10,14 @@ class CategoryCreate(BaseModel):
     position: int = 0
 
 
+class CategoryUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    position: int | None = None
+    active: bool | None = None
+
+
 class CategoryView(BaseModel):
     id: str
     name: str
@@ -22,6 +30,14 @@ class TaxCreate(BaseModel):
     name: str
     rate: str
     active: bool = True
+
+
+class TaxUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    rate: str | None = None
+    active: bool | None = None
 
 
 class TaxView(BaseModel):
@@ -42,6 +58,19 @@ class CatalogItemCreate(BaseModel):
     unit_price: MoneyString = "0.00"
     default_tax_id: str | None = None
     active: bool = True
+
+
+class CatalogItemUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: str | None = None
+    sku: str | None = None
+    name: str | None = None
+    reference: str | None = None
+    unit: str | None = None
+    unit_price: MoneyString | None = None
+    default_tax_id: str | None = None
+    active: bool | None = None
 
 
 class CatalogItemView(BaseModel):

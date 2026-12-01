@@ -37,9 +37,13 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         csrf_token=result.csrf_token,
     ).model_dump()
     response = JSONResponse(body)
+    mini_app_enabled = bool(
+        settings.telegram_mini_app_url and settings.public_base_url.startswith("https://")
+    )
     secure = settings.public_base_url.startswith("https://")
-    response.set_cookie("session", result.session_token, httponly=True, samesite="lax", secure=secure)
-    response.set_cookie("csrf", result.csrf_token, httponly=False, samesite="lax", secure=secure)
+    same_site = "none" if mini_app_enabled else "lax"
+    response.set_cookie("session", result.session_token, httponly=True, samesite=same_site, secure=secure)
+    response.set_cookie("csrf", result.csrf_token, httponly=False, samesite=same_site, secure=secure)
     return response
 
 
@@ -56,8 +60,14 @@ def logout(
         "API-002", scope, key, {"user_id": context.user_id}, lambda: AuthService(db, get_app_settings(request)).logout(token)
     )
     response = Response(status_code=204)
-    response.delete_cookie("session")
-    response.delete_cookie("csrf")
+    settings = get_app_settings(request)
+    mini_app_enabled = bool(
+        settings.telegram_mini_app_url and settings.public_base_url.startswith("https://")
+    )
+    secure = settings.public_base_url.startswith("https://")
+    same_site = "none" if mini_app_enabled else "lax"
+    response.delete_cookie("session", samesite=same_site, secure=secure)
+    response.delete_cookie("csrf", samesite=same_site, secure=secure)
     return response
 
 

@@ -1,8 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, setCsrfToken, setUnauthorizedHandler } from '../api/client';
+import { ApiError } from '../api/errors';
 import { normalizeSession, type RawSession } from '../api/session';
 import type { Role, Session } from '../api/types';
+import { getTelegramInitData } from '../telegram';
 
 interface SessionContextValue {
   status: 'loading' | 'anonymous' | 'authenticated';
@@ -36,8 +38,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const next = await api<RawSession>('/api/v1/auth/session', { skipUnauthorized: true });
       apply(normalizeSession(next));
-    } catch {
-      apply(null);
+    } catch (error) {
+      const initData = getTelegramInitData();
+      if (!initData || !(error instanceof ApiError) || error.status !== 401) {
+        apply(null);
+        return;
+      }
+      try {
+        const bootstrap = await api<{ csrf_token: string }>('/api/v1/telegram/miniapp/session', {
+          method: 'POST',
+          body: { initData },
+          public: true,
+          skipUnauthorized: true
+        });
+        setCsrfToken(bootstrap.csrf_token);
+        const next = await api<RawSession>('/api/v1/auth/session', { skipUnauthorized: true });
+        apply(normalizeSession(next));
+      } catch {
+        apply(null);
+      }
     }
   }, [apply]);
 
@@ -58,6 +77,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       body: { email, password },
       skipUnauthorized: true
     });
+    const initData = getTelegramInitData();
+    if (initData) {
+      setCsrfToken(next.csrf_token);
+      try {
+        await api('/api/v1/telegram/miniapp/link', {
+          method: 'POST',
+          body: { initData }
+        });
+      } catch (error) {
+        try {
+          await api<void>('/api/v1/auth/logout', { method: 'POST' });
+        } finally {
+          apply(null);
+        }
+        throw error;
+      }
+    }
     apply(normalizeSession(next));
     await refresh();
   }, [apply, refresh]);

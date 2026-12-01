@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.application.audit_service import AuditService
+from app.application.expiration_service import expire_quote_if_due
 from app.application.tenant_context import TenantContext
 from app.domain import calculator
 from app.domain.calculator import AdditionalInput, LineInput, QuoteCalculationInput
@@ -62,7 +63,7 @@ class QuoteService:
         self.settings = settings
         self.pdf_port = pdf or reportlab_renderer
 
-    def _quote(self, tenant_id: str, quote_id: str):
+    def _quote(self, tenant_id: str, quote_id: str, *, allow_expire: bool = True):
         row = self.db.execute(
             select(models.quote_versions).where(
                 models.quote_versions.c.tenant_id == tenant_id,
@@ -71,7 +72,16 @@ class QuoteService:
             )
         ).mappings().first()
         if not row:
-            raise NotFoundError("Cotización no encontrada")
+            raise NotFoundError("Cotizaci��n no encontrada")
+        if allow_expire and expire_quote_if_due(self.db, row):
+            self.db.commit()
+            row = self.db.execute(
+                select(models.quote_versions).where(
+                    models.quote_versions.c.tenant_id == tenant_id,
+                    models.quote_versions.c.id == quote_id,
+                    models.quote_versions.c.deleted_at.is_(None),
+                )
+            ).mappings().first()
         return row
 
     def _lines(self, tenant_id: str, quote_id: str) -> list[dict]:
@@ -91,11 +101,51 @@ class QuoteService:
         ).mappings().all()
         return [dict(row) for row in rows]
 
-    def _input(self, payload: Any) -> QuoteCalculationInput:
+    def _catalog_item(self, tenant_id: str, catalog_item_id: str):
+        row = self.db.execute(
+            select(models.catalog_items).where(
+                models.catalog_items.c.tenant_id == tenant_id,
+                models.catalog_items.c.id == catalog_item_id,
+                models.catalog_items.c.deleted_at.is_(None),
+            )
+        ).mappings().first()
+        if not row:
+            raise NotFoundError("Concepto de catálogo no encontrado")
+        return row
+
+    def _tax_rate_for_line(self, tenant_id: str, item: Any, *, allow_inactive_catalog: bool = False) -> str:
+        tax_rate = getattr(item, "tax_rate", None)
+        if tax_rate not in (None, "", "0", "0.0", "0.00"):
+            return str(tax_rate)
+        catalog_item_id = getattr(item, "catalog_item_id", None)
+        if not catalog_item_id:
+            return "0.00"
+        catalog_item = self._catalog_item(tenant_id, catalog_item_id)
+        if not allow_inactive_catalog and not bool(catalog_item["active"]):
+            raise ValidationError("No se puede usar un concepto inactivo")
+        default_tax_id = catalog_item["default_tax_id"]
+        if not default_tax_id:
+            return "0.00"
+        tax = self.db.execute(
+            select(models.taxes).where(
+                models.taxes.c.tenant_id == tenant_id,
+                models.taxes.c.id == default_tax_id,
+                models.taxes.c.deleted_at.is_(None),
+                models.taxes.c.active == 1,
+            )
+        ).mappings().first()
+        if not tax:
+            return "0.00"
+        return f"{int(tax['rate_bp']) / 100:.2f}"
+
+    def _input(self, payload: Any, *, tenant_id: str | None = None, allow_inactive_catalog: bool = False) -> QuoteCalculationInput:
         data = as_obj(payload)
         lines = []
         for item in getattr(data, "lines", None) or []:
             discount = getattr(item, "line_discount", None)
+            tax_rate = item.tax_rate
+            if tenant_id is not None:
+                tax_rate = self._tax_rate_for_line(tenant_id, item, allow_inactive_catalog=allow_inactive_catalog)
             lines.append(
                 LineInput(
                     description=item.description,
@@ -103,7 +153,7 @@ class QuoteService:
                     unit_price=Money.from_string(item.unit_price.amount, item.unit_price.currency),
                     discount_type=discount.type if discount else "PERCENT",
                     discount_value=discount.value if discount else "0.00",
-                    tax_rate=item.tax_rate,
+                    tax_rate=tax_rate,
                     unit=item.unit or "unidad",
                     catalog_item_id=getattr(item, "catalog_item_id", None),
                 )
@@ -126,10 +176,21 @@ class QuoteService:
             raise ValidationError("El descuento global solo puede ser porcentual")
         return QuoteCalculationInput(lines=lines, additionals=additionals, global_discount=global_discount)
 
-    def _recalculate_stored(self, tenant_id: str, quote_id: str) -> calculator.QuoteCalculationResult:
+    def _recalculate_stored(
+        self, tenant_id: str, quote_id: str, *, allow_inactive_catalog: bool = True
+    ) -> calculator.QuoteCalculationResult:
         lines = []
         for row in self._lines(tenant_id, quote_id):
             value = row["discount_value"]
+            catalog_item_id = row["catalog_item_id"]
+            if not allow_inactive_catalog and catalog_item_id:
+                item = self._catalog_item(tenant_id, catalog_item_id)
+                if not bool(item["active"]):
+                    raise ValidationError(
+                        "La cotización contiene conceptos inactivos; actualícelos antes de emitir",
+                        field="lines.catalog_item_id",
+                        code="INACTIVE_CATALOG_ITEM",
+                    )
             lines.append(
                 LineInput(
                     description=row["description"],
@@ -139,7 +200,7 @@ class QuoteService:
                     discount_value=value,
                     tax_rate=f"{row['tax_rate_bp'] / 100:.2f}",
                     unit=row["unit"],
-                    catalog_item_id=row["catalog_item_id"],
+                    catalog_item_id=catalog_item_id,
                     position=row["position"],
                 )
             )
@@ -215,7 +276,15 @@ class QuoteService:
 
     def _view(self, quote, result: calculator.QuoteCalculationResult | None = None) -> dict:
         tenant_id = quote["tenant_id"]
-        result = result or self._recalculate_stored(tenant_id, quote["id"])
+        warnings: list[dict] = []
+        try:
+            result = result or self._recalculate_stored(tenant_id, quote["id"])
+        except ValidationError as exc:
+            if exc.code == "INACTIVE_CATALOG_ITEM":
+                result = self._recalculate_stored(tenant_id, quote["id"], allow_inactive_catalog=True)
+                warnings.append({"code": exc.code, "message": exc.message, "field": exc.field})
+            else:
+                raise
         document = self.db.execute(
             select(models.quote_documents.c.quote_number).where(
                 models.quote_documents.c.tenant_id == tenant_id,
@@ -243,6 +312,7 @@ class QuoteService:
             "has_pdf": bool(document),
             "public_token_state": self._token_state(tenant_id, quote["id"]),
             "global_discount_bp": quote["global_discount_bp"],
+            "warnings": warnings,
         }
 
     def _insert_lines(self, tenant_id: str, quote_id: str, result: calculator.QuoteCalculationResult) -> None:
@@ -311,7 +381,7 @@ class QuoteService:
 
     def create(self, context: TenantContext, payload: Any) -> dict:
         self._assert_references(context, payload.customer_id, payload.seller_id)
-        result = calculator.calculate(self._input(payload))
+        result = calculator.calculate(self._input(payload, tenant_id=context.tenant_id))
         valid_until = self._valid_until(
             context.tenant_id, getattr(payload, "valid_until", None), self._tenant_settings(context.tenant_id)
         )
@@ -374,9 +444,9 @@ class QuoteService:
             payload,
             quote,
             current_result,
-            preserve_global="global_discount" not in values,
+            payload_values=values,
         )
-        result = calculator.calculate(self._input(merged))
+        result = calculator.calculate(self._input(merged, tenant_id=context.tenant_id))
         self.db.execute(
             models.quote_lines.delete().where(
                 models.quote_lines.c.tenant_id == context.tenant_id,
@@ -420,8 +490,9 @@ class QuoteService:
         quote = self._quote(context.tenant_id, quote_id)
         self._assert_owner(context, quote)
         result = self._recalculate_stored(context.tenant_id, quote_id)
-        snapshot = self._snapshot(context.tenant_id, quote, result, "PREVIEW")
-        return self.pdf_port.render(snapshot, {**self._tenant_settings(context.tenant_id), "preview": True})
+        config = self._tenant_settings(context.tenant_id)
+        snapshot = self._snapshot(context.tenant_id, quote, result, "PREVIEW", config=config)
+        return self.pdf_port.render(snapshot, {**config, "preview": True})
 
     def _tenant_settings(self, tenant_id: str) -> dict:
         row = self.db.execute(
@@ -431,6 +502,12 @@ class QuoteService:
         ).mappings().first()
         if not row:
             raise NotFoundError("Configuración no encontrada")
+        template = self.db.execute(
+            select(models.quote_template.c.template_key).where(
+                models.quote_template.c.tenant_id == tenant_id,
+                models.quote_template.c.is_active == 1,
+            )
+        ).scalar_one_or_none()
         return {
             "razon_social": row["razon_social"],
             "nit": row["nit"],
@@ -442,6 +519,9 @@ class QuoteService:
             "logo_blob": row["logo_blob"],
             "days_valid": row["days_valid"],
             "quote_prefix": row["quote_prefix"],
+            "pricing_rules_json": row.get("pricing_rules_json", "{}"),
+            "pricing_rules_version": row.get("pricing_rules_version", "v1"),
+            "template_key": template or "default",
         }
 
     def _valid_until(self, tenant_id: str, value: str | None, config: dict) -> str:
@@ -454,7 +534,16 @@ class QuoteService:
         local = local.replace(hour=23, minute=59, second=59, microsecond=0)
         return local.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
-    def _snapshot(self, tenant_id: str, quote, result: calculator.QuoteCalculationResult, number: str) -> dict:
+    def _snapshot(
+        self,
+        tenant_id: str,
+        quote,
+        result: calculator.QuoteCalculationResult,
+        number: str,
+        *,
+        config: dict | None = None,
+        issue_date: str | None = None,
+    ) -> dict:
         customer = self.db.execute(
             select(models.customers).where(
                 models.customers.c.tenant_id == tenant_id, models.customers.c.id == quote["customer_id"]
@@ -463,10 +552,14 @@ class QuoteService:
         seller = self.db.execute(
             select(models.users).where(models.users.c.tenant_id == tenant_id, models.users.c.id == quote["seller_id"])
         ).mappings().first()
-        config = self._tenant_settings(tenant_id)
+        config = config or self._tenant_settings(tenant_id)
+        pricing_rules_json = config.get("pricing_rules_json", "{}")
         payload = {
             "quote_number": number,
             "version": quote["version_number"],
+            "template_key": quote.get("template_key") or config.get("template_key", "default"),
+            "pricing_rules_version": config.get("pricing_rules_version", "v1"),
+            "pricing_rules_hash": sha256(str(pricing_rules_json).encode("utf-8")).hexdigest(),
             "customer": {"id": quote["customer_id"], "nombre": customer["nombre"], "nit": customer["nit"]},
             "seller": {"id": quote["seller_id"], "nombre": seller["full_name"]},
             "tenant": {
@@ -478,7 +571,7 @@ class QuoteService:
                 "color": config["primary_color"],
                 "conditions": config["conditions"],
             },
-            "issue_date": datetime.now(BOGOTA).date().isoformat(),
+            "issue_date": issue_date or datetime.now(BOGOTA).date().isoformat(),
             "valid_until": quote["valid_until"],
             "lines": [
                 {
@@ -511,14 +604,16 @@ class QuoteService:
         assert_transition(quote["status"], EMITIDA)
         config = self._tenant_settings(context.tenant_id)
         valid_until = self._valid_until(context.tenant_id, valid_until or quote.get("valid_until"), config)
-        result = self._recalculate_stored(context.tenant_id, quote_id)
+        result = self._recalculate_stored(context.tenant_id, quote_id, allow_inactive_catalog=False)
         now_utc = datetime.now(timezone.utc)
         year = now_utc.year
         value = next_number(self.db, context.tenant_id, "QUOTE", year)
         number = f"{config['quote_prefix']}-{year}-{value:04d}"
         quote_for_snapshot = dict(quote)
         quote_for_snapshot["valid_until"] = valid_until
-        snapshot = self._snapshot(context.tenant_id, quote_for_snapshot, result, number)
+        quote_for_snapshot["template_key"] = quote.get("template_key") or config.get("template_key", "default")
+        issue_date = datetime.now(BOGOTA).date().isoformat()
+        snapshot = self._snapshot(context.tenant_id, quote_for_snapshot, result, number, config=config, issue_date=issue_date)
         payload_json = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         pdf_bytes = self.pdf_port.render(snapshot, config)
         snapshot_id = TokenService.uuid4()
@@ -542,7 +637,7 @@ class QuoteService:
                 pdf_sha256=sha256(pdf_bytes).hexdigest(),
                 size_bytes=len(pdf_bytes),
                 generated_at=utc_now(),
-                template_version="v1",
+                template_version=config.get("template_key", "default"),
                 created_at=utc_now(),
             )
         )
@@ -587,7 +682,7 @@ class QuoteService:
             .where(models.quote_versions.c.tenant_id == context.tenant_id, models.quote_versions.c.id == quote_id)
             .values(
                 status=EMITIDA,
-                issue_date=datetime.now(BOGOTA).date().isoformat(),
+                issue_date=issue_date,
                 valid_until=valid_until,
                 total_cents=result.totals.total.to_cents(),
                 version=int(quote["version"]) + 1,
@@ -609,6 +704,13 @@ class QuoteService:
         if not context.is_admin:
             statement = statement.where(models.quote_versions.c.seller_id == context.user_id)
         rows = self.db.execute(statement.limit(min(limit, 100))).mappings().all()
+        changed = False
+        for row in rows:
+            if expire_quote_if_due(self.db, row):
+                changed = True
+        if changed:
+            self.db.commit()
+            rows = self.db.execute(statement.limit(min(limit, 100))).mappings().all()
         return [self._view(dict(row)) for row in rows]
 
     def get(self, context: TenantContext, quote_id: str) -> dict:
@@ -628,6 +730,35 @@ class QuoteService:
         if not row:
             raise NotFoundError("PDF no encontrado")
         return row["pdf_blob"], row["quote_number"]
+
+    def regenerate_pdf(self, context: TenantContext, quote_id: str) -> dict:
+        quote = self._quote(context.tenant_id, quote_id)
+        self._assert_owner(context, quote)
+        document = self.db.execute(
+            select(models.quote_documents).where(
+                models.quote_documents.c.tenant_id == context.tenant_id,
+                models.quote_documents.c.quote_version_id == quote_id,
+            )
+        ).mappings().first()
+        snapshot_row = self.db.execute(
+            select(models.quote_snapshots.c.payload_json).where(
+                models.quote_snapshots.c.tenant_id == context.tenant_id,
+                models.quote_snapshots.c.quote_version_id == quote_id,
+            )
+        ).scalar_one_or_none()
+        if not document or not snapshot_row:
+            raise NotFoundError("Documento no encontrado")
+        snapshot = json.loads(snapshot_row)
+        config = self._tenant_settings(context.tenant_id)
+        pdf_bytes = self.pdf_port.render(snapshot, config)
+        pdf_sha = sha256(pdf_bytes).hexdigest()
+        self.db.execute(
+            update(models.quote_documents)
+            .where(models.quote_documents.c.tenant_id == context.tenant_id, models.quote_documents.c.quote_version_id == quote_id)
+            .values(pdf_blob=pdf_bytes, pdf_sha256=pdf_sha, size_bytes=len(pdf_bytes), generated_at=utc_now())
+        )
+        self.db.commit()
+        return {"quote_number": document["quote_number"], "pdf_sha256": pdf_sha}
 
     def history(self, context: TenantContext, quote_id: str) -> dict:
         quote = self._quote(context.tenant_id, quote_id)
@@ -760,13 +891,28 @@ class QuoteService:
 
 
 class QuotePayloadStub:
-    def __init__(self, original: Any, quote: Any, result: Any, **overrides: Any) -> None:
-        overrides.pop("preserve_global", None)
-        self.customer_id = overrides.get("customer_id", quote["customer_id"])
-        self.seller_id = overrides.get("seller_id", quote["seller_id"])
+    def __init__(
+        self,
+        original: Any,
+        quote: Any,
+        result: Any,
+        *,
+        payload_values: dict | None = None,
+        **overrides: Any,
+    ) -> None:
+        payload_values = payload_values or {}
+        source = as_obj(original)
+        preserve_global = overrides.pop("preserve_global", False)
+
+        self.customer_id = overrides.get(
+            "customer_id", payload_values.get("customer_id", quote["customer_id"])
+        )
+        self.seller_id = overrides.get("seller_id", payload_values.get("seller_id", quote["seller_id"]))
 
         if "lines" in overrides:
             self.lines = as_obj(overrides["lines"])
+        elif "lines" in payload_values:
+            self.lines = as_obj(getattr(source, "lines", []))
         elif result is not None:
             self.lines = [
                 SimpleNamespace(
@@ -781,10 +927,12 @@ class QuotePayloadStub:
                 for line in result.lines
             ]
         else:
-            self.lines = getattr(original, "lines", None) or []
+            self.lines = getattr(source, "lines", []) or []
 
         if "additional_charges" in overrides:
             self.additional_charges = as_obj(overrides["additional_charges"])
+        elif "additional_charges" in payload_values:
+            self.additional_charges = as_obj(getattr(source, "additional_charges", []))
         elif result is not None:
             self.additional_charges = [
                 SimpleNamespace(
@@ -798,14 +946,16 @@ class QuotePayloadStub:
                 for item in result.additionals
             ]
         else:
-            self.additional_charges = getattr(original, "additional_charges", None) or []
+            self.additional_charges = getattr(source, "additional_charges", []) or []
 
         if "global_discount" in overrides:
             self.global_discount = as_obj(overrides["global_discount"])
+        elif "global_discount" in payload_values and not preserve_global:
+            self.global_discount = as_obj(getattr(source, "global_discount", None))
         else:
             bp = int(quote["global_discount_bp"] or 0)
             self.global_discount = SimpleNamespace(type="PERCENT", value=f"{bp / 100:.2f}") if bp else None
 
-        self.conditions = overrides.get("conditions", quote["conditions"])
-        self.notes = overrides.get("notes", quote["notes"])
-        self.valid_until = overrides.get("valid_until", quote["valid_until"])
+        self.conditions = overrides.get("conditions", payload_values.get("conditions", quote["conditions"]))
+        self.notes = overrides.get("notes", payload_values.get("notes", quote["notes"]))
+        self.valid_until = overrides.get("valid_until", payload_values.get("valid_until", quote["valid_until"]))

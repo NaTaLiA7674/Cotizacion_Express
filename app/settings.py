@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,6 +22,7 @@ class Settings(BaseSettings):
     telegram_mode: Literal["polling", "webhook"] = "polling"
     telegram_bot_token: SecretStr | None = None
     telegram_bot_username: str | None = None
+    telegram_mini_app_url: str | None = None
     telegram_webhook_secret: SecretStr | None = None
 
     @model_validator(mode="after")
@@ -29,6 +31,16 @@ class Settings(BaseSettings):
             raise ValueError("TELEGRAM_BOT_TOKEN es obligatorio cuando Telegram está habilitado")
         if self.telegram_enabled and self.telegram_mode == "webhook" and not self.telegram_webhook_secret:
             raise ValueError("TELEGRAM_WEBHOOK_SECRET es obligatorio en modo webhook")
+        if self.telegram_mini_app_url:
+            mini_app_url = urlparse(self.telegram_mini_app_url)
+            if (
+                mini_app_url.scheme != "https"
+                or not mini_app_url.netloc
+                or mini_app_url.path not in {"", "/"}
+                or mini_app_url.query
+                or mini_app_url.fragment
+            ):
+                raise ValueError("TELEGRAM_MINI_APP_URL debe ser el origen público HTTPS de la Mini App")
         return self
 
 

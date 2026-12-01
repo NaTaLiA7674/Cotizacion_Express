@@ -52,3 +52,15 @@ Cada agente anexa aquÃ­: tareas cerradas, h-eq cerradas, bloqueos y cambios de
 - Corrección 2026-11-27: «Enviar por Telegram» devolvía 412 porque el adaptador confundía `version_number` (versión comercial) con `version` (concurrencia optimista para `If-Match`) y, además, la UI reutilizaba una versión vieja; `sendQuoteTelegram` ahora refresca `getQuote` y `adaptQuote` usa `version` para `If-Match`, exponiendo `version_number` solo para mostrar. El botón se deshabilita si la cotización no está `EMITIDA`. Vitest 20/20 y build OK.
 - E2E real 2026-11-27: corregida sintaxis de `web/e2e/frontend.spec.ts` (`test(name, async …)`), credenciales `admin@alfa.test` / `demo1234` y locator exacto de `Emitida`. Chromium instalado; con `$env:E2E_BASE_URL="http://127.0.0.1:5173"` los 4 E2E pasan contra backend real.
 - Gate G4 2026-11-27: demo manual OK, E2E verde y CR-012 aprobado por el solicitante. Siguiente paso: checklist de release P0 (`IMPLEMENTATION_GUIDELINES.md §17`), evidencia de backup/HTTPS/roles/auditoría y congelación de funcionalidades; sin commits ni PRs salvo instrucción explícita.
+
+## Change `complete-cotizacion-express`
+
+- Inicio 2026-11-30: implementación de las capacidades pendientes para cumplimiento total del enunciado y del modelo Telegram-first.
+- Dependencia externa: la tarea 1.1 requiere aprobación de Producto para SPEC v0.4 y los ADR que autorizan Telegram-first y el cambio de estados de pedido; las fases 5 y 6 permanecen bloqueadas hasta esa confirmación.
+- Contrato congelado: `python scripts/export_openapi.py` con `PUBLIC_BASE_URL=http://127.0.0.1:8000`; `docs/api/openapi.yaml` conserva 52 `operationId` únicos y sin diferencias.
+- Backup previo: `var/backups/cotizacion_express_20261130_104258.db`, creado con la API de backup de SQLite sobre `var/cotizacion_express.db`.
+- Rollback de la migración 0003:
+  1. Detener Uvicorn, workers y tareas programadas.
+  2. Preservar el estado actual, incluidos `-wal`/`-shm` si existen: `Copy-Item var\cotizacion_express.db var\backups\cotizacion_express_antes_rollback.db -Force`.
+  3. Rollback lógico: `alembic downgrade 0002` y verificar con `alembic current`.
+  4. Restauración física si aplica: eliminar `var\cotizacion_express.db-wal` y `var\cotizacion_express.db-shm`, copiar el backup sobre `var\cotizacion_express.db` y ejecutar `alembic upgrade head`.
