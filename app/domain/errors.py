@@ -3,6 +3,12 @@ class DomainError(Exception):
     title = "Error interno"
     error_type = "internal-error"
 
+    def __init__(self, message: str = "", *, field: str | None = None, code: str | None = None) -> None:
+        super().__init__(message or self.title)
+        self.message = str(self)
+        self.field = field
+        self.code = code or self.error_type
+
 
 class ValidationError(DomainError):
     status_code = 400

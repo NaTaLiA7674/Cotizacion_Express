@@ -124,5 +124,5 @@ class PreviewRequest(BaseModel):
 class OrderStateUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    state: Literal["PENDIENTE", "CONFIRMADO", "FACTURADO", "ANULADO"]
+    state: Literal["PENDIENTE", "EN_PROCESO", "COMPLETADO", "CANCELADO", "CONFIRMADO", "FACTURADO", "ANULADO"]
     reason: str | None = None

@@ -9,9 +9,15 @@ class HttpxTelegram(TelegramPort):
         self.base_url = f"https://api.telegram.org/bot{bot_token}"
         self.timeout = timeout
 
-    def _post(self, method: str, payload: dict, files: dict | None = None) -> dict:
+    def _post(
+        self,
+        method: str,
+        payload: dict,
+        files: dict | None = None,
+        request_timeout: float | None = None,
+    ) -> dict:
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=request_timeout if request_timeout is not None else self.timeout) as client:
                 if files:
                     response = client.post(f"{self.base_url}/{method}", data=payload, files=files)
                 else:
@@ -45,4 +51,10 @@ class HttpxTelegram(TelegramPort):
         payload = {"timeout": timeout}
         if offset is not None:
             payload["offset"] = offset
-        return self._post("getUpdates", payload)
+        return self._post("getUpdates", payload, request_timeout=max(self.timeout, timeout + 5))
+
+    def set_my_commands(self, commands: list[dict]) -> dict:
+        return self._post("setMyCommands", {"commands": commands})
+
+    def set_chat_menu_button(self, button: dict) -> dict:
+        return self._post("setChatMenuButton", {"menu_button": button})

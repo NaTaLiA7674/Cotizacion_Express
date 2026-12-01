@@ -172,26 +172,33 @@ def validate_questions():
     return _report("PREGUNTAS ABIERTAS", errs, warns)
 
 
-def _looks_like_test(name):
+TEST_SCAN_DIRS = ("tests", "web/src/test", "app", "web/src")
+TEST_EXTS = (".py", ".js", ".ts", ".tsx", ".feature", ".md", ".java", ".go")
+
+
+def _looks_like_test(name, parts=()):
     low = name.lower()
-    return ("test" in low or "spec" in low or low.endswith(".feature"))
+    if low.endswith(".feature"):
+        return True
+    if "tests" in parts or "__tests__" in parts or "web/src/test" in "/".join(parts).replace("\\", "/"):
+        return True
+    return bool(re.search(r"(^|[._-])(test|spec)([._-]|$)", low))
 
 
 def _test_text():
     chunks = []
     seen = set()
-    for base in ("tests", "src"):
+    for base in TEST_SCAN_DIRS:
         root = ROOT / base
         if not root.exists():
             continue
         for f in root.rglob("*"):
             if not f.is_file() or f in seen or f.name in SELF_TESTS:
                 continue
-            if f.suffix not in (".py", ".js", ".ts", ".feature", ".md", ".java", ".go"):
+            if f.suffix not in TEST_EXTS:
                 continue
             parts = f.relative_to(ROOT).parts
-            under_tests = "tests" in parts or "__tests__" in parts
-            if under_tests or _looks_like_test(f.name):
+            if _looks_like_test(f.name, parts):
                 seen.add(f)
                 chunks.append(f.read_text(encoding="utf-8", errors="ignore"))
     return "".join(chunks), bool(chunks)

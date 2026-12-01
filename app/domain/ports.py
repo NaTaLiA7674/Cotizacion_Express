@@ -67,3 +67,11 @@ class TelegramPort(ABC):
     @abstractmethod
     def get_updates(self, offset: int | None = None, timeout: int = 10) -> list[dict]:
         raise NotImplementedError
+
+    @abstractmethod
+    def set_my_commands(self, commands: list[dict]) -> dict:
+        raise NotImplementedError
+
+    @abstractmethod
+    def set_chat_menu_button(self, button: dict) -> dict:
+        raise NotImplementedError

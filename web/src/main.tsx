@@ -6,10 +6,17 @@ import { SessionProvider } from './app/SessionProvider';
 import { ToastProvider } from './components/ToastProvider';
 import { t } from './i18n/es';
 import { startMocks } from './mocks/browser';
+import { getTelegramWebApp } from './telegram';
 import './styles.css';
 
 async function main() {
   document.title = t('app.title');
+  const telegramWebApp = getTelegramWebApp();
+  if (telegramWebApp?.initData) {
+    document.body.classList.add('telegram-mini-app');
+    telegramWebApp.ready();
+    telegramWebApp.expand();
+  }
   await startMocks();
   const container = document.getElementById('root');
   if (!container) return;

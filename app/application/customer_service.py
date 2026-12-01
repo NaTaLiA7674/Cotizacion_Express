@@ -113,12 +113,26 @@ class CustomerService:
         existing = self.get(context.tenant_id, customer_id)
         values = payload.model_dump(exclude_unset=True)
         if "nit" in values:
-            values["identification_normalized"] = normalize_identification(values["nit"])
+            normalized = normalize_identification(values["nit"])
+            values["identification_normalized"] = normalized
+            if normalized:
+                conflict = self.db.execute(
+                    select(models.customers.c.id).where(
+                        models.customers.c.tenant_id == context.tenant_id,
+                        models.customers.c.identification_normalized == normalized,
+                        models.customers.c.id != customer_id,
+                        models.customers.c.deleted_at.is_(None),
+                    )
+                ).scalar_one_or_none()
+                if conflict:
+                    raise ConflictError("Ya existe un cliente con esa identificación")
         if values:
             self.db.execute(
                 models.customers.update()
                 .where(
-                    models.customers.c.tenant_id == context.tenant_id, models.customers.c.id == customer_id
+                    models.customers.c.tenant_id == context.tenant_id,
+                    models.customers.c.id == customer_id,
+                    models.customers.c.deleted_at.is_(None),
                 )
                 .values(**values, updated_at=utc_now(), updated_by=context.user_id)
             )
@@ -127,3 +141,20 @@ class CustomerService:
         )
         self.db.commit()
         return self.get(context.tenant_id, customer_id)
+
+    def delete(self, context: TenantContext, customer_id: str) -> None:
+        existing = self.get(context.tenant_id, customer_id)
+        now = utc_now()
+        self.db.execute(
+            models.customers.update()
+            .where(
+                models.customers.c.tenant_id == context.tenant_id,
+                models.customers.c.id == customer_id,
+                models.customers.c.deleted_at.is_(None),
+            )
+            .values(deleted_at=now, updated_at=now, updated_by=context.user_id)
+        )
+        AuditService(AuditRepository(self.db), context.correlation_id).record(
+            context, "CUSTOMER_DELETED", "customer", customer_id, before={"nombre": existing["nombre"]}
+        )
+        self.db.commit()

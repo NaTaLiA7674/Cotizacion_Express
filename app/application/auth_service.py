@@ -74,20 +74,26 @@ class LoginAttemptService:
         blocked_until = None
         if count >= 6:
             blocked_until = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat().replace("+00:00", "Z")
-        self.db.execute(
-            models.login_attempts.insert()
-            .values(
-                email_hash=email_hash,
-                ip_bucket=bucket,
-                window_start=window,
-                attempt_count=count,
-                blocked_until=blocked_until,
+        if row:
+            self.db.execute(
+                models.login_attempts.update()
+                .where(
+                    models.login_attempts.c.email_hash == email_hash,
+                    models.login_attempts.c.ip_bucket == bucket,
+                    models.login_attempts.c.window_start == window,
+                )
+                .values(attempt_count=count, blocked_until=blocked_until)
             )
-            .on_conflict_do_update(
-                index_elements=["email_hash", "ip_bucket", "window_start"],
-                set_={"attempt_count": count, "blocked_until": blocked_until},
+        else:
+            self.db.execute(
+                models.login_attempts.insert().values(
+                    email_hash=email_hash,
+                    ip_bucket=bucket,
+                    window_start=window,
+                    attempt_count=count,
+                    blocked_until=blocked_until,
+                )
             )
-        )
         self.db.commit()
 
     def clear(self, email: str, ip: str | None) -> None:

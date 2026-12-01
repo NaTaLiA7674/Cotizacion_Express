@@ -95,7 +95,7 @@ def _percent(value: Money, basis_points: int) -> Money:
 
 def _validate_rate(basis_points: int, field_name: str) -> None:
     if basis_points < 0 or basis_points > 10000:
-        raise ValidationError(f"{field_name} debe estar entre 0 y 100", )
+        raise ValidationError(f"{field_name} debe estar entre 0 y 100", field=field_name, code="INVALID_RATE")
 
 
 def calculate(data: QuoteCalculationInput) -> QuoteCalculationResult:
@@ -105,19 +105,23 @@ def calculate(data: QuoteCalculationInput) -> QuoteCalculationResult:
     prepared = []
     for index, line in enumerate(data.lines, start=1):
         if isinstance(line.quantity, bool) or not isinstance(line.quantity, int) or line.quantity <= 0:
-            raise ValidationError("quantity debe ser un entero mayor que cero")
+            raise ValidationError("quantity debe ser un entero mayor que cero", field="lines.quantity", code="INVALID_QUANTITY")
         if line.discount_type not in ("PERCENT", "AMOUNT"):
-            raise ValidationError("discount_type debe ser PERCENT o AMOUNT")
+            raise ValidationError("discount_type debe ser PERCENT o AMOUNT", field="lines.discount_type", code="INVALID_DISCOUNT_TYPE")
+        if line.unit_price.to_cents() < 0:
+            raise ValidationError("unit_price no puede ser negativo", field="lines.unit_price", code="INVALID_PRICE")
         tax_rate_bp = rate_from_string(line.tax_rate)
+        _validate_rate(tax_rate_bp, "lines.tax_rate")
         base = line.unit_price * line.quantity
         if line.discount_type == "PERCENT":
             discount_bp = rate_from_string(line.discount_value)
+            _validate_rate(discount_bp, "lines.discount")
             discount = _percent(base, discount_bp)
             discount_label = f"{discount_bp / 100:.2f}"
         else:
             discount_amount = Money.from_string(line.discount_value)
             if discount_amount.to_cents() > base.to_cents():
-                raise ValidationError("El descuento de línea no puede superar la base")
+                raise ValidationError("El descuento de línea no puede superar la base", field="lines.discount", code="DISCOUNT_EXCEEDS_BASE")
             discount = discount_amount
             discount_label = discount.to_string()
         taxable_base = base - discount
@@ -138,7 +142,7 @@ def calculate(data: QuoteCalculationInput) -> QuoteCalculationResult:
     net_cents = sum(item["taxable_base"].to_cents() for item in prepared)
     global_total = Money.from_cents(int((Decimal(net_cents) * global_bp / TEN_THOUSAND).quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
     if global_bp > 0 and net_cents == 0:
-        raise ValidationError("No se admite descuento global cuando la base neta es cero")
+        raise ValidationError("No se admite descuento global cuando la base neta es cero", field="global_discount", code="GLOBAL_DISCOUNT_ZERO_BASE")
 
     global_cents = global_total.to_cents()
     shares = [0] * len(prepared)
@@ -185,8 +189,11 @@ def calculate(data: QuoteCalculationInput) -> QuoteCalculationResult:
     additionals = []
     for index, item in enumerate(data.additionals, start=1):
         rate_bp = rate_from_string(item.tax_rate) if item.taxable else 0
+        _validate_rate(rate_bp, "additional_charges.tax_rate")
+        if item.amount.to_cents() < 0:
+            raise ValidationError("El adicional no puede ser negativo", field="additional_charges.amount", code="INVALID_ADDITIONAL")
         if not item.taxable and rate_from_string(item.tax_rate) != 0:
-            raise ValidationError("Un adicional no gravado no puede tener impuesto")
+            raise ValidationError("Un adicional no gravado no puede tener impuesto", field="additional_charges.tax_rate", code="INVALID_ADDITIONAL_TAX")
         tax = _percent(item.amount, rate_bp)
         additionals.append(
             AdditionalResult(
@@ -211,6 +218,8 @@ def calculate(data: QuoteCalculationInput) -> QuoteCalculationResult:
     total = sum((result.line_total for result in line_results), ZERO) + sum(
         (result.total for result in additionals), ZERO
     )
+    if total.to_cents() < 0:
+        raise ValidationError("El total no puede ser negativo", field="total", code="NEGATIVE_TOTAL")
     totals = Totals(
         subtotal=subtotal,
         line_discounts=line_discounts,

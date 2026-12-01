@@ -135,25 +135,50 @@ def test_quote_lifecycle(db_session):
     assert quote.json()["lines"][0]["description"] == "Servicio"
     assert quote.json()["totals"]["total"]["amount"] == "238.00"
 
+    patched = client.patch(
+        f"/api/v1/quotes/{quote_id}",
+        headers={**headers, "Idempotency-Key": str(uuid4()), "If-Match": "1"},
+        json={
+            "conditions": "Pago 30 días",
+            "notes": "Nota interna",
+            "global_discount": {"type": "PERCENT", "value": "10.00"},
+            "lines": [
+                {
+                    "description": "Servicio ajustado",
+                    "unit": "unidad",
+                    "quantity": 1,
+                    "unit_price": {"amount": "100.00", "currency": "COP"},
+                    "tax_rate": "19.00",
+                }
+            ],
+        },
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["conditions"] == "Pago 30 días"
+    assert patched.json()["notes"] == "Nota interna"
+    assert patched.json()["lines"][0]["description"] == "Servicio ajustado"
+    assert patched.json()["totals"]["total"]["amount"] == "107.10"
+    assert patched.json()["version"] == 2
+
     detail = client.get(f"/api/v1/quotes/{quote_id}")
     assert detail.status_code == 200, detail.text
     assert detail.json()["created_at"]
-    assert detail.json()["lines"][0]["line_total"]["amount"] == "238.00"
+    assert detail.json()["lines"][0]["line_total"]["amount"] == "107.10"
 
     issued = client.post(
         f"/api/v1/quotes/{quote_id}/issue",
-        headers={**headers, "Idempotency-Key": str(uuid4()), "If-Match": "1"},
+        headers={**headers, "Idempotency-Key": str(uuid4()), "If-Match": "2"},
         json={},
     )
     assert issued.status_code == 200, issued.text
     assert issued.json()["quote_number"].startswith("COT-")
-    assert issued.json()["version"] == 2
+    assert issued.json()["version"] == 3
 
     pdf = client.get(f"/api/v1/quotes/{quote_id}/pdf")
     assert pdf.status_code == 200, pdf.text
     assert pdf.content.startswith(b"%PDF")
     pdf_text = _pdf_text(pdf.content)
-    assert "TOTAL $ 238,00 COP" in pdf_text
+    assert "TOTAL $ 107,10 COP" in pdf_text
     assert "Vigencia: 15/12/2026" in pdf_text, pdf_text
     assert "{'amount'" not in pdf_text
     assert "None" not in pdf_text
@@ -178,7 +203,7 @@ def test_quote_lifecycle(db_session):
 
     shared = client.post(
         f"/api/v1/quotes/{quote_id}/share",
-        headers={**headers, "Idempotency-Key": str(uuid4()), "If-Match": "2"},
+        headers={**headers, "Idempotency-Key": str(uuid4()), "If-Match": "3"},
         json={"channel": "MANUAL", "recipient": "cliente@test.com"},
     )
     assert shared.status_code == 200, shared.text
@@ -187,7 +212,7 @@ def test_quote_lifecycle(db_session):
 
     new_version = client.post(
         f"/api/v1/quotes/{quote_id}/new-version",
-        headers={**headers, "Idempotency-Key": str(uuid4()), "If-Match": "2"},
+        headers={**headers, "Idempotency-Key": str(uuid4()), "If-Match": "3"},
         json={"reason": "Ajuste de prueba"},
     )
     assert new_version.status_code == 201, new_version.text
@@ -298,6 +323,50 @@ def test_catalog_lists(db_session):
     taxes = client.get("/api/v1/taxes")
     assert taxes.status_code == 200, taxes.text
     assert any(item["name"] == "IVA" for item in taxes.json())
+
+
+def test_order_conversion_rejects_invalid_state_and_duplicate(db_session):
+    client, headers = _client(db_session)
+    customer = client.post(
+        "/api/v1/customers",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        json={"nombre": "Cliente Orden", "nit": "800555444"},
+    ).json()
+    seller_id = client.get("/api/v1/auth/session").json()["user_id"]
+    quote = client.post(
+        "/api/v1/quotes",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        json={
+            "customer_id": customer["id"],
+            "seller_id": seller_id,
+            "lines": [{"description": "Svc", "quantity": 1, "unit_price": {"amount": "100.00", "currency": "COP"}, "tax_rate": "0.00"}],
+            "additional_charges": [],
+            "conditions": "",
+        },
+    ).json()
+    bad_convert = client.post(f"/api/v1/quotes/{quote['id']}/convert-to-order", headers={**headers, "Idempotency-Key": str(uuid4())})
+    assert bad_convert.status_code == 409, bad_convert.text
+
+    issued = client.post(f"/api/v1/quotes/{quote['id']}/issue", headers={**headers, "Idempotency-Key": str(uuid4()), "If-Match": str(quote["version"])}, json={}).json()
+    client.post(f"/api/v1/quotes/{quote['id']}/public-link", headers=headers, json={"reason": "USER_REQUEST"})
+    client.post(f"/api/v1/quotes/{quote['id']}/share", headers={**headers, "Idempotency-Key": str(uuid4()), "If-Match": str(issued["version"])}, json={"channel": "MANUAL"})
+    accepted = client.post(
+        f"/api/v1/quotes/{quote['id']}/responses",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        json={"type": "ACEPTAR", "channel": "OTRO"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    first = client.post(f"/api/v1/quotes/{quote['id']}/convert-to-order", headers={**headers, "Idempotency-Key": str(uuid4())})
+    second = client.post(f"/api/v1/quotes/{quote['id']}/convert-to-order", headers={**headers, "Idempotency-Key": str(uuid4())})
+    assert first.status_code == 200, first.text
+    assert second.status_code == 409, second.text
+    order_id = first.json()["id"]
+    invalid = client.patch(
+        f"/api/v1/orders/{order_id}",
+        headers={**headers, "Idempotency-Key": str(uuid4()), "If-Match": "1"},
+        json={"state": "COMPLETADO"},
+    )
+    assert invalid.status_code == 409, invalid.text
 
 
 def test_telegram_polling_links_customer(db_session):

@@ -14,10 +14,16 @@ from app.infrastructure.db.repositories import AuditRepository
 from app.infrastructure.db.session import utc_now
 
 ORDER_ALLOWED = {
-    "PENDIENTE": {"CONFIRMADO", "ANULADO"},
-    "CONFIRMADO": {"FACTURADO", "ANULADO"},
-    "FACTURADO": set(),
-    "ANULADO": set(),
+    "PENDIENTE": {"EN_PROCESO", "CANCELADO"},
+    "EN_PROCESO": {"COMPLETADO", "CANCELADO"},
+    "COMPLETADO": set(),
+    "CANCELADO": set(),
+}
+
+LEGACY_TO_CANONICAL = {
+    "CONFIRMADO": "EN_PROCESO",
+    "FACTURADO": "COMPLETADO",
+    "ANULADO": "CANCELADO",
 }
 
 
@@ -44,6 +50,7 @@ class OrderService:
             "quote_code": snapshot.get("quote_number", ""),
             "customer_name": (snapshot.get("customer") or {}).get("nombre", ""),
             "state": row["state"],
+            "legacy_state": row.get("legacy_state"),
             "total_cents": row["total_cents"],
             "version": row["version"],
             "created_at": row["created_at"],
@@ -78,6 +85,7 @@ class OrderService:
                 order_number=order_number,
                 quote_version_id=quote_id,
                 state="PENDIENTE",
+                legacy_state=None,
                 version=1,
                 total_cents=quote["total_cents"],
                 snapshot_json=snapshot,
@@ -138,13 +146,20 @@ class OrderService:
             raise NotFoundError("Pedido no encontrado")
         if int(row["version"]) != expected:
             raise VersionConflict("La versión no coincide")
+        state = LEGACY_TO_CANONICAL.get(state, state)
         if state not in ORDER_ALLOWED.get(row["state"], set()):
             raise ConflictError("Transición de pedido inválida")
         now = utc_now()
         self.db.execute(
             update(models.orders)
             .where(models.orders.c.tenant_id == context.tenant_id, models.orders.c.id == order_id)
-            .values(state=state, version=int(row["version"]) + 1, updated_at=now, cancellation_reason=reason if state == "ANULADO" else None)
+            .values(
+                state=state,
+                legacy_state=None,
+                version=int(row["version"]) + 1,
+                updated_at=now,
+                cancellation_reason=reason if state == "CANCELADO" else None,
+            )
         )
         self.db.execute(
             models.order_events.insert().values(

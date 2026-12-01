@@ -16,3 +16,17 @@ class TelegramSendView(BaseModel):
 
 class TelegramWebhookResponse(BaseModel):
     ok: bool
+
+
+class TelegramMiniAppSessionRequest(BaseModel):
+    initData: str
+
+
+class TelegramMiniAppSessionResponse(BaseModel):
+    csrf_token: str
+    role: str
+    tenant_id: str
+
+
+class TelegramMiniAppLinkResponse(BaseModel):
+    linked: bool

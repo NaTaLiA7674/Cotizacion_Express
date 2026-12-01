@@ -426,6 +426,38 @@ paths:
         description: Token CSRF igual a la cookie csrf
         required: true
         schema: *id002
+  /api/v1/categories/{category_id}:
+    patch:
+      tags:
+      - catalog
+      summary: Update Category
+      operationId: update_category_api_v1_categories__category_id__patch
+      parameters:
+      - name: category_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Category Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/catalog-items:
     get:
       tags:
@@ -491,6 +523,14 @@ paths:
         schema:
           type: string
           title: Item Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-Match
       - name: Idempotency-Key
         in: header
         description: Clave única del cliente
@@ -506,7 +546,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CatalogItemCreate'
+              $ref: '#/components/schemas/CatalogItemUpdate'
       responses:
         '200':
           description: Successful Response
@@ -572,6 +612,38 @@ paths:
         description: Token CSRF igual a la cookie csrf
         required: true
         schema: *id002
+  /api/v1/taxes/{tax_id}:
+    patch:
+      tags:
+      - catalog
+      summary: Update Tax
+      operationId: update_tax_api_v1_taxes__tax_id__patch
+      parameters:
+      - name: tax_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Tax Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaxUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaxView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/customers:
     get:
       tags:
@@ -685,6 +757,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CustomerView'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - customers
+      summary: Delete Customer
+      operationId: delete_customer_api_v1_customers__customer_id__delete
+      parameters:
+      - name: customer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Customer Id
+      responses:
+        '204':
+          description: Successful Response
         '422':
           description: Validation Error
           content:
@@ -1092,6 +1185,37 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/quotes/{quote_id}/sharing-history:
+    get:
+      tags:
+      - quotes
+      summary: Sharing History
+      operationId: sharing_history_api_v1_quotes__quote_id__sharing_history_get
+      parameters:
+      - name: quote_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quote Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+                title: Response Sharing History Api V1 Quotes  Quote Id  Sharing History
+                  Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/quotes/{quote_id}/responses:
     post:
       tags:
@@ -1341,16 +1465,92 @@ paths:
       - quotes
       summary: Metrics
       operationId: API-039
+      parameters:
+      - name: from_date
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: From Date
+      - name: to_date
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: To Date
+      - name: customer_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Customer Id
+      - name: seller_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Seller Id
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+      - name: min_total
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Min Total
+      - name: max_total
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Max Total
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 1
+          title: Page
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 50
+          title: Page Size
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
               schema:
-                additionalProperties: true
                 type: object
+                additionalProperties: true
                 title: Response Api-039
-      parameters: []
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/audit-events:
     get:
       tags:
@@ -1556,6 +1756,63 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/telegram/miniapp/session:
+    post:
+      tags:
+      - telegram
+      summary: Mini App Session
+      operationId: API-053
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TelegramMiniAppSessionRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelegramMiniAppSessionResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters: []
+  /api/v1/telegram/miniapp/link:
+    post:
+      tags:
+      - telegram
+      summary: Mini App Link
+      operationId: API-054
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TelegramMiniAppSessionRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelegramMiniAppLinkResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
   /telegram/webhook:
     post:
       tags:
@@ -1685,6 +1942,52 @@ components:
       - sku
       - name
       title: CatalogItemCreate
+    CatalogItemUpdate:
+      properties:
+        category_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Category Id
+        sku:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sku
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        reference:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reference
+        unit:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Unit
+        unit_price:
+          anyOf:
+          - type: string
+            pattern: ^\d+\.\d{2}$
+          - type: 'null'
+          title: Unit Price
+        default_tax_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Default Tax Id
+        active:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Active
+      additionalProperties: false
+      type: object
+      title: CatalogItemUpdate
     CatalogItemView:
       properties:
         id:
@@ -1747,6 +2050,26 @@ components:
       required:
       - name
       title: CategoryCreate
+    CategoryUpdate:
+      properties:
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        position:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Position
+        active:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Active
+      additionalProperties: false
+      type: object
+      title: CategoryUpdate
     CategoryView:
       properties:
         id:
@@ -2050,6 +2373,9 @@ components:
           type: string
           enum:
           - PENDIENTE
+          - EN_PROCESO
+          - COMPLETADO
+          - CANCELADO
           - CONFIRMADO
           - FACTURADO
           - ANULADO
@@ -2426,6 +2752,11 @@ components:
           type: integer
           title: Global Discount Bp
           default: 0
+        warnings:
+          items:
+            $ref: '#/components/schemas/QuoteWarning'
+          type: array
+          title: Warnings
       additionalProperties: false
       type: object
       required:
@@ -2438,6 +2769,25 @@ components:
       - totals
       - version
       title: QuoteVersionView
+    QuoteWarning:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+        field:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Field
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      - message
+      title: QuoteWarning
     ResetRequest:
       properties:
         token:
@@ -2612,6 +2962,26 @@ components:
       - name
       - rate
       title: TaxCreate
+    TaxUpdate:
+      properties:
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        rate:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Rate
+        active:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Active
+      additionalProperties: false
+      type: object
+      title: TaxUpdate
     TaxView:
       properties:
         id:
@@ -2683,6 +3053,41 @@ components:
       required:
       - status
       title: TelegramStatus
+    TelegramMiniAppSessionRequest:
+      properties:
+        initData:
+          type: string
+          title: Initdata
+      type: object
+      required:
+      - initData
+      title: TelegramMiniAppSessionRequest
+    TelegramMiniAppSessionResponse:
+      properties:
+        csrf_token:
+          type: string
+          title: Csrf Token
+        role:
+          type: string
+          title: Role
+        tenant_id:
+          type: string
+          title: Tenant Id
+      type: object
+      required:
+      - csrf_token
+      - role
+      - tenant_id
+      title: TelegramMiniAppSessionResponse
+    TelegramMiniAppLinkResponse:
+      properties:
+        linked:
+          type: boolean
+          title: Linked
+      type: object
+      required:
+      - linked
+      title: TelegramMiniAppLinkResponse
     TelegramWebhookResponse:
       properties:
         ok:
@@ -2810,6 +3215,21 @@ components:
           - type: boolean
           - type: 'null'
           title: Conversion Enabled
+        pricing_rules_json:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Pricing Rules Json
+        pricing_rules_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Pricing Rules Version
+        default_template_key:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Default Template Key
       additionalProperties: false
       type: object
       title: TenantSettingsUpdate
@@ -2868,6 +3288,18 @@ components:
         conversion_enabled:
           type: boolean
           title: Conversion Enabled
+        pricing_rules_json:
+          type: string
+          title: Pricing Rules Json
+          default: '{}'
+        pricing_rules_version:
+          type: string
+          title: Pricing Rules Version
+          default: v1
+        default_template_key:
+          type: string
+          title: Default Template Key
+          default: default
       type: object
       required:
       - razon_social

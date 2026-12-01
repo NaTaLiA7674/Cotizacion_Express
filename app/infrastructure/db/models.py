@@ -11,6 +11,7 @@ from sqlalchemy import (
     MetaData,
     String,
     Table,
+    Text,
     UniqueConstraint,
     and_,
     text,
@@ -139,6 +140,8 @@ tenant_settings = Table(
     Column("currency", TEXT, nullable=False, default="COP"),
     Column("timezone", TEXT, nullable=False, default="America/Bogota"),
     Column("conversion_enabled", NUMERIC, nullable=False, default=text("1")),
+    Column("pricing_rules_json", Text, nullable=False, default="{}"),
+    Column("pricing_rules_version", String(20), nullable=False, default="v1"),
     ForeignKeyConstraint(["tenant_id"], ["tenants.id"]),
 )
 
@@ -198,6 +201,7 @@ catalog_items = Table(
     Column("unit_price_cents", NUMERIC, nullable=False, default=text("0")),
     Column("default_tax_id", UUID, nullable=True),
     Column("active", NUMERIC, nullable=False, default=text("1")),
+    Column("version", NUMERIC, nullable=False, default=text("1")),
     ForeignKeyConstraint(["tenant_id", "category_id"], ["categories.tenant_id", "categories.id"]),
     ForeignKeyConstraint(["tenant_id", "default_tax_id"], ["taxes.tenant_id", "taxes.id"]),
     UniqueConstraint("tenant_id", "sku", name="uq_catalog_items_sku"),
@@ -246,6 +250,7 @@ quote_versions = Table(
     Column("view_count", NUMERIC, nullable=False, default=text("0")),
     Column("total_cents", NUMERIC, nullable=False, default=text("0")),
     Column("version", NUMERIC, nullable=False, default=text("1")),
+    Column("template_key", String(80), nullable=False, default="default"),
     ForeignKeyConstraint(["tenant_id", "base_id"], ["quote_bases.tenant_id", "quote_bases.id"]),
     ForeignKeyConstraint(["tenant_id", "customer_id"], ["customers.tenant_id", "customers.id"]),
     ForeignKeyConstraint(["tenant_id", "seller_id"], ["users.tenant_id", "users.id"]),
@@ -435,6 +440,7 @@ orders = Table(
     Column("order_number", TEXT, nullable=False),
     Column("quote_version_id", UUID, nullable=False, unique=True),
     Column("state", TEXT, nullable=False, default="PENDIENTE"),
+    Column("legacy_state", String(40), nullable=True),
     Column("cancellation_reason", TEXT, nullable=True),
     Column("version", NUMERIC, nullable=False, default=text("1")),
     Column("total_cents", NUMERIC, nullable=False),
@@ -524,8 +530,11 @@ telegram_pending_inputs = Table(
     "telegram_pending_inputs",
     metadata,
     Column("chat_id", TEXT, primary_key=True),
-    Column("delivery_id", UUID, nullable=False),
+    Column("delivery_id", UUID, nullable=True),
     Column("action", TEXT, nullable=False),
+    Column("flow", String(40), nullable=False, default="RESPONSE"),
+    Column("step", String(40), nullable=False, default="CHOICE"),
+    Column("payload_json", Text, nullable=False, default="{}"),
     Column("expires_at", ISO, nullable=False),
     ForeignKeyConstraint(["delivery_id"], ["telegram_deliveries.id"]),
 )
@@ -535,4 +544,70 @@ telegram_state = Table(
     metadata,
     Column("key", TEXT, primary_key=True),
     Column("value", TEXT, nullable=False),
+)
+
+telegram_user_links = Table(
+    "telegram_user_links",
+    metadata,
+    Column("tenant_id", UUID, primary_key=True),
+    Column("user_id", UUID, primary_key=True),
+    Column("chat_id", String(80), nullable=False),
+    Column("telegram_username", String(120), nullable=True),
+    Column("status", String(20), nullable=False, default="PENDING"),
+    Column("linked_at", ISO, nullable=True),
+    Column("blocked_at", ISO, nullable=True),
+    Column("created_at", ISO, nullable=False, default=_now),
+    Column("updated_at", ISO, nullable=False, default=_now),
+    ForeignKeyConstraint(["tenant_id", "user_id"], ["users.tenant_id", "users.id"]),
+    CheckConstraint("status IN ('PENDING','LINKED','BLOCKED')", name="ck_telegram_user_links_status"),
+    UniqueConstraint("chat_id", name="uq_telegram_user_links_chat"),
+)
+
+Index("ix_telegram_user_links_tenant_status", telegram_user_links.c.tenant_id, telegram_user_links.c.status)
+
+notification_outbox = Table(
+    "notification_outbox",
+    metadata,
+    Column("id", UUID, primary_key=True),
+    Column("tenant_id", UUID, nullable=False, index=True),
+    Column("event_key", String(200), nullable=False),
+    Column("event_type", String(60), nullable=False),
+    Column("recipient_chat_id", String(80), nullable=True),
+    Column("recipient_user_id", UUID, nullable=True),
+    Column("payload_json", Text, nullable=False, default="{}"),
+    Column("status", String(20), nullable=False, default="PENDING"),
+    Column("attempts", NUMERIC, nullable=False, default=text("0")),
+    Column("next_attempt_at", ISO, nullable=True),
+    Column("last_error", Text, nullable=True),
+    Column("sent_at", ISO, nullable=True),
+    Column("created_at", ISO, nullable=False, default=_now),
+    Column("updated_at", ISO, nullable=False, default=_now),
+    ForeignKeyConstraint(["tenant_id"], ["tenants.id"]),
+    CheckConstraint("status IN ('PENDING','SENT','FAILED')", name="ck_notification_outbox_status"),
+    UniqueConstraint("event_key", name="uq_notification_outbox_event"),
+)
+
+Index("ix_notification_outbox_pending", notification_outbox.c.status, notification_outbox.c.next_attempt_at)
+
+system_task_leases = Table(
+    "system_task_leases",
+    metadata,
+    Column("task_name", String(80), primary_key=True),
+    Column("lease_until", ISO, nullable=True),
+    Column("last_run_at", ISO, nullable=True),
+    Column("owner", String(80), nullable=True),
+    Column("updated_at", ISO, nullable=False, default=_now),
+)
+
+quote_template = Table(
+    "quote_template",
+    metadata,
+    Column("tenant_id", UUID, primary_key=True),
+    Column("template_key", String(80), primary_key=True),
+    Column("name", String(120), nullable=False),
+    Column("config_json", Text, nullable=False, default="{}"),
+    Column("is_active", NUMERIC, nullable=False, default=text("1")),
+    Column("created_at", ISO, nullable=False, default=_now),
+    Column("updated_at", ISO, nullable=False, default=_now),
+    ForeignKeyConstraint(["tenant_id"], ["tenants.id"]),
 )

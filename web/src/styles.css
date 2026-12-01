@@ -82,3 +82,26 @@ a { color: inherit; }
 .step.current { background: #172033; color: #fff; }
 .summary-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #eef0f5; }
 .actions-cell { display: flex; gap: 6px; flex-wrap: wrap; }
+
+@media (max-width: 700px) {
+  .shell { display: block; min-height: 100dvh; }
+  .sidebar { width: 100%; padding: 12px; gap: 12px; }
+  .brand { flex-direction: row; align-items: baseline; justify-content: space-between; }
+  .sidebar nav { flex-direction: row; overflow-x: auto; padding-bottom: 2px; }
+  .nav-link { flex: 0 0 auto; white-space: nowrap; }
+  .topbar { min-height: 56px; height: auto; padding: 8px 12px; gap: 8px; }
+  .content { padding: 16px 12px; }
+  .page-header { flex-direction: column; }
+  .page-header h1 { font-size: 21px; }
+  .card { padding: 14px; }
+  .field { min-width: 0; }
+  .auth-card { width: min(380px, calc(100vw - 24px)); padding: 20px; }
+  .public-page { padding: 12px; }
+  .public-card { padding: 16px; }
+  .tabs { overflow-x: auto; }
+  .toast-stack { right: 12px; bottom: 12px; left: 12px; max-width: none; }
+}
+
+.telegram-mini-app .content {
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}

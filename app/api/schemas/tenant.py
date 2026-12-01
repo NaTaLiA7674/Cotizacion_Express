@@ -48,6 +48,9 @@ class TenantSettingsView(BaseModel):
     currency: str
     timezone: str
     conversion_enabled: bool
+    pricing_rules_json: str = "{}"
+    pricing_rules_version: str = "v1"
+    default_template_key: str = "default"
 
 
 class TenantSettingsUpdate(BaseModel):
@@ -66,6 +69,9 @@ class TenantSettingsUpdate(BaseModel):
     order_prefix: str | None = None
     conditions: str | None = None
     conversion_enabled: bool | None = None
+    pricing_rules_json: str | None = None
+    pricing_rules_version: str | None = None
+    default_template_key: str | None = None
 
 
 class UserView(BaseModel):
