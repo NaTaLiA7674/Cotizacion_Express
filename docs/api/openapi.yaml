@@ -3,7 +3,7 @@ info:
   title: Cotización Express API
   version: 1.0.0
 servers:
-- url: http://127.0.0.1:8000
+- url: https://ladybug-strife-skillet.ngrok-free.dev
 paths:
   /health:
     get:
@@ -846,6 +846,32 @@ paths:
         description: Token CSRF igual a la cookie csrf
         required: true
         schema: *id002
+  /api/v1/quotes/preview:
+    post:
+      tags:
+      - quotes
+      summary: Calculate Quote Preview
+      operationId: API-055
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuoteCreateRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuoteCalculationPreview'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters: []
   /api/v1/quotes/{quote_id}:
     get:
       tags:
@@ -1913,6 +1939,10 @@ components:
         name:
           type: string
           title: Name
+        description:
+          type: string
+          title: Description
+          default: ''
         reference:
           anyOf:
           - type: string
@@ -1959,6 +1989,11 @@ components:
           - type: string
           - type: 'null'
           title: Name
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
         reference:
           anyOf:
           - type: string
@@ -2004,6 +2039,9 @@ components:
         name:
           type: string
           title: Name
+        description:
+          type: string
+          title: Description
         reference:
           anyOf:
           - type: string
@@ -2030,6 +2068,7 @@ components:
       - category_id
       - sku
       - name
+      - description
       - reference
       - unit
       - unit_price
@@ -2092,6 +2131,13 @@ components:
         nombre:
           type: string
           title: Nombre
+        customer_type:
+          type: string
+          enum:
+          - PERSONA
+          - EMPRESA
+          title: Customer Type
+          default: PERSONA
         nit:
           anyOf:
           - type: string
@@ -2124,6 +2170,14 @@ components:
           - type: string
           - type: 'null'
           title: Nombre
+        customer_type:
+          anyOf:
+          - type: string
+            enum:
+            - PERSONA
+            - EMPRESA
+          - type: 'null'
+          title: Customer Type
         nit:
           anyOf:
           - type: string
@@ -2155,6 +2209,13 @@ components:
         nombre:
           type: string
           title: Nombre
+        customer_type:
+          type: string
+          enum:
+          - PERSONA
+          - EMPRESA
+          title: Customer Type
+          default: PERSONA
         nit:
           anyOf:
           - type: string
@@ -2191,13 +2252,11 @@ components:
       properties:
         type:
           type: string
-          enum:
-          - PERCENT
-          - AMOUNT
+          const: PERCENT
           title: Type
         value:
           type: string
-          pattern: ^\d+\.\d{2}$
+          pattern: ^\d{1,3}\.\d{2}$
           title: Value
       type: object
       required:
@@ -2236,6 +2295,21 @@ components:
       required:
       - email
       title: ForgotRequest
+    GlobalDiscountRequest:
+      properties:
+        type:
+          type: string
+          const: PERCENT
+          title: Type
+        value:
+          type: string
+          pattern: ^\d{1,3}\.\d{2}$
+          title: Value
+      type: object
+      required:
+      - type
+      - value
+      title: GlobalDiscountRequest
     HTTPValidationError:
       properties:
         detail:
@@ -2288,10 +2362,11 @@ components:
           - $ref: '#/components/schemas/DiscountRequest'
           - type: 'null'
         tax_rate:
-          type: string
-          pattern: ^\d{1,3}\.\d{2}$
+          anyOf:
+          - type: string
+            pattern: ^\d{1,3}\.\d{2}$
+          - type: 'null'
           title: Tax Rate
-          default: '0.00'
       additionalProperties: false
       type: object
       required:
@@ -2468,6 +2543,11 @@ components:
             type: object
           type: array
           title: Lines
+        additional_charges:
+          items:
+            $ref: '#/components/schemas/QuoteAdditionalView'
+          type: array
+          title: Additional Charges
         totals:
           $ref: '#/components/schemas/Totals'
         conditions:
@@ -2487,6 +2567,7 @@ components:
       - issue_date
       - valid_until
       - lines
+      - additional_charges
       - totals
       - conditions
       - can_respond
@@ -2523,6 +2604,49 @@ components:
       - status
       - response_id
       title: PublicResponseView
+    QuoteAdditionalView:
+      properties:
+        id:
+          type: string
+          title: Id
+        description:
+          type: string
+          title: Description
+        unit:
+          type: string
+          title: Unit
+        amount:
+          $ref: '#/components/schemas/Money'
+        taxable:
+          type: boolean
+          title: Taxable
+        tax_rate:
+          type: string
+          title: Tax Rate
+        tax:
+          $ref: '#/components/schemas/Money'
+        total:
+          $ref: '#/components/schemas/Money'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - description
+      - unit
+      - amount
+      - taxable
+      - tax_rate
+      - tax
+      - total
+      title: QuoteAdditionalView
+    QuoteCalculationPreview:
+      properties:
+        totals:
+          $ref: '#/components/schemas/Totals'
+      type: object
+      required:
+      - totals
+      title: QuoteCalculationPreview
     QuoteCreateRequest:
       properties:
         customer_id:
@@ -2543,7 +2667,7 @@ components:
           title: Additional Charges
         global_discount:
           anyOf:
-          - $ref: '#/components/schemas/DiscountRequest'
+          - $ref: '#/components/schemas/GlobalDiscountRequest'
           - type: 'null'
         conditions:
           type: string
@@ -2651,7 +2775,7 @@ components:
           title: Additional Charges
         global_discount:
           anyOf:
-          - $ref: '#/components/schemas/DiscountRequest'
+          - $ref: '#/components/schemas/GlobalDiscountRequest'
           - type: 'null'
         conditions:
           anyOf:
@@ -2734,6 +2858,11 @@ components:
             $ref: '#/components/schemas/QuoteLineView'
           type: array
           title: Lines
+        additional_charges:
+          items:
+            $ref: '#/components/schemas/QuoteAdditionalView'
+          type: array
+          title: Additional Charges
         totals:
           $ref: '#/components/schemas/Totals'
         version:
@@ -3183,9 +3312,15 @@ components:
           - type: string
           - type: 'null'
           title: Logo
+        remove_logo:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Remove Logo
         primary_color:
           anyOf:
           - type: string
+            pattern: ^#[0-9A-Fa-f]{6}$
           - type: 'null'
           title: Primary Color
         days_valid:
@@ -3228,8 +3363,18 @@ components:
         default_template_key:
           anyOf:
           - type: string
+            enum:
+            - default
+            - compact
           - type: 'null'
           title: Default Template Key
+        discount_presets:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Discount Presets
       additionalProperties: false
       type: object
       title: TenantSettingsUpdate
@@ -3300,6 +3445,11 @@ components:
           type: string
           title: Default Template Key
           default: default
+        discount_presets:
+          items:
+            type: string
+          type: array
+          title: Discount Presets
       type: object
       required:
       - razon_social

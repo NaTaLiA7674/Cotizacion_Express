@@ -3,6 +3,7 @@ export type QuoteStatus = 'BORRADOR' | 'EMITIDA' | 'ENVIADA' | 'VISTA' | 'ACEPTA
 export type OrderStatus = 'PENDIENTE' | 'CONFIRMADO' | 'FACTURADO' | 'ANULADO' | 'ENTREGADO' | 'CANCELADO';
 export type ResponseChannel = 'PORTAL' | 'MANUAL' | 'EMAIL' | 'TELEGRAM' | 'TELEFONO' | 'WHATSAPP' | 'PRESENCIAL' | 'OTRO';
 export type DecisionType = 'ACEPTAR' | 'RECHAZAR' | 'AJUSTAR';
+export type CustomerType = 'PERSONA' | 'EMPRESA';
 
 export interface Money {
   amount: string;
@@ -72,11 +73,17 @@ export interface TenantSettings {
   order_prefix?: string;
   conditions?: string;
   conversion_enabled?: boolean;
+  logo_mime?: string | null;
+  logo?: string;
+  remove_logo?: boolean;
+  default_template_key?: 'default' | 'compact';
+  discount_presets: string[];
 }
 
 export interface Customer {
   id: string;
   name: string;
+  customer_type: CustomerType;
   document: string;
   email: string;
   phone: string;
@@ -106,9 +113,10 @@ export interface CatalogItem {
   id: string;
   name: string;
   code: string;
+  reference: string;
   description: string;
   unit_price: Money;
-  category_id: string;
+  category_id: string | null;
   unit: string;
   active: boolean;
   default_tax_id?: string | null;
@@ -125,10 +133,23 @@ export interface QuoteItem {
   id: string;
   catalog_item_id: string | null;
   description: string;
+  unit?: string;
   quantity: string;
   unit_price: Money;
   discount: Money;
   line_total: Money;
+  tax_rate?: string;
+}
+
+export interface QuoteAdditional {
+  id: string;
+  description: string;
+  unit: string;
+  amount: Money;
+  taxable: boolean;
+  tax_rate: string;
+  tax: Money;
+  total: Money;
 }
 
 export interface QuoteVersion {
@@ -165,7 +186,10 @@ export interface Quote {
   status: QuoteStatus;
   customer_id: string;
   customer_name: string;
+  seller_id?: string;
+  global_discount_rate?: string;
   items: QuoteItem[];
+  additional_charges: QuoteAdditional[];
   totals: Totals;
   notes_internal: string;
   notes_public: string;
@@ -183,6 +207,7 @@ export interface PublicQuote {
   customer_name: string;
   valid_until: string;
   items: QuoteItem[];
+  additional_charges: QuoteAdditional[];
   totals: Totals;
   notes_public: string;
   status: QuoteStatus;
@@ -220,6 +245,20 @@ export interface Metrics {
   pending: string;
   by_month: Array<{ month: string; count: string }>;
   by_status: Array<{ status: QuoteStatus; count: string }>;
+  quote_rows: QuoteReportItem[];
+  total_matching: number;
+  page: number;
+  page_size: number;
+}
+
+export interface QuoteReportItem {
+  id: string;
+  base_id: string;
+  status: QuoteStatus;
+  customer_id: string;
+  seller_id: string;
+  total: Money;
+  created_at: string;
 }
 
 export interface PlatformTenant {

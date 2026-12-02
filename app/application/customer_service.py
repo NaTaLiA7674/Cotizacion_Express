@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.application.audit_service import AuditService
 from app.application.tenant_context import TenantContext
-from app.domain.errors import ConflictError, NotFoundError
+from app.domain.errors import ConflictError, ForbiddenError, NotFoundError
 from app.domain.token import TokenService
 from app.infrastructure.db import models
 from app.infrastructure.db.repositories import AuditRepository
@@ -46,6 +46,7 @@ class CustomerService:
         return {
             "id": row["id"],
             "nombre": row["nombre"],
+            "customer_type": row["customer_type"],
             "nit": row["nit"],
             "email": row["email"],
             "telefono": row["telefono"],
@@ -74,6 +75,8 @@ class CustomerService:
         return self._view(tenant_id, dict(row))
 
     def create(self, context: TenantContext, payload: Any) -> dict:
+        if context.role != "SELLER":
+            raise ForbiddenError("Solo los vendedores pueden registrar clientes")
         normalized = normalize_identification(payload.nit)
         now = utc_now()
         if normalized:
@@ -92,6 +95,7 @@ class CustomerService:
                 id=customer_id,
                 tenant_id=context.tenant_id,
                 nombre=payload.nombre,
+                customer_type=payload.customer_type,
                 nit=payload.nit,
                 identification_normalized=normalized,
                 email=payload.email,
@@ -112,6 +116,8 @@ class CustomerService:
     def update(self, context: TenantContext, customer_id: str, payload: Any) -> dict:
         existing = self.get(context.tenant_id, customer_id)
         values = payload.model_dump(exclude_unset=True)
+        if values.get("customer_type") is None:
+            values.pop("customer_type")
         if "nit" in values:
             normalized = normalize_identification(values["nit"])
             values["identification_normalized"] = normalized

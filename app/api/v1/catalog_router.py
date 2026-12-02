@@ -27,6 +27,7 @@ def _item_view(row: dict) -> CatalogItemView:
         category_id=row["category_id"],
         sku=row["sku"],
         name=row["name"],
+        description=row["description"],
         reference=row["reference"],
         unit=row["unit"],
         unit_price=Money.from_cents(row["unit_price_cents"]).to_string(),

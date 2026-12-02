@@ -1,6 +1,8 @@
+from decimal import Decimal, InvalidOperation
+import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.schemas.common import MoneyString
 
@@ -51,6 +53,7 @@ class TenantSettingsView(BaseModel):
     pricing_rules_json: str = "{}"
     pricing_rules_version: str = "v1"
     default_template_key: str = "default"
+    discount_presets: list[str] = Field(default_factory=list)
 
 
 class TenantSettingsUpdate(BaseModel):
@@ -63,7 +66,8 @@ class TenantSettingsUpdate(BaseModel):
     direccion: str | None = None
     contacto_nombre: str | None = None
     logo: str | None = None
-    primary_color: str | None = None
+    remove_logo: bool | None = None
+    primary_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     days_valid: int | None = Field(default=None, ge=1, le=90)
     quote_prefix: str | None = None
     order_prefix: str | None = None
@@ -71,7 +75,34 @@ class TenantSettingsUpdate(BaseModel):
     conversion_enabled: bool | None = None
     pricing_rules_json: str | None = None
     pricing_rules_version: str | None = None
-    default_template_key: str | None = None
+    default_template_key: Literal["default", "compact"] | None = None
+    discount_presets: list[str] | None = None
+
+    @field_validator("discount_presets")
+    @classmethod
+    def validate_discount_presets(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            normalized_input = value.strip()
+            if not re.fullmatch(r"(?:\d{1,2}(?:\.\d{1,2})?|100(?:\.0{1,2})?)", normalized_input):
+                raise ValueError("Cada descuento debe ser un porcentaje válido")
+            try:
+                percentage = Decimal(normalized_input)
+            except (InvalidOperation, ValueError):
+                raise ValueError("Cada descuento debe ser un porcentaje válido") from None
+            if not percentage.is_finite() or percentage < 0 or percentage > 100:
+                raise ValueError("Los porcentajes deben estar entre 0 y 100")
+            if percentage != percentage.quantize(Decimal("0.01")):
+                raise ValueError("Los porcentajes admiten máximo dos decimales")
+            canonical = f"{percentage:.2f}"
+            if canonical in seen:
+                raise ValueError("No se permiten porcentajes repetidos")
+            seen.add(canonical)
+            normalized.append(canonical)
+        return sorted(normalized, key=Decimal)
 
 
 class UserView(BaseModel):

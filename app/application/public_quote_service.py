@@ -124,6 +124,7 @@ class PublicQuoteService:
             "issue_date": snapshot["issue_date"],
             "valid_until": valid_until,
             "lines": snapshot["lines"],
+            "additional_charges": snapshot.get("additionals", []),
             "totals": snapshot["totals"],
             "conditions": snapshot.get("conditions", ""),
             "can_respond": active,

@@ -1,6 +1,8 @@
+import binascii
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from app.application.quote_service import QuoteService
@@ -8,12 +10,18 @@ from app.application.tenant_context import TenantContext
 from app.domain.token import TokenService
 from app.infrastructure.db import models
 from app.infrastructure.db.session import utc_now
+from app.infrastructure.pdf.reportlab_renderer import reportlab_renderer
 from app.infrastructure.security.password_hasher import PasswordHasher
 
 
 class FailingPdf:
     def render(self, snapshot, settings):
         raise RuntimeError("boom")
+
+
+def test_pdf_renderer_does_not_silently_ignore_corrupt_logo():
+    with pytest.raises(binascii.Error):
+        reportlab_renderer.render({}, {"logo_blob": "%%%not-base64%%%"})
 
 
 def _seed(db_session):
@@ -23,7 +31,7 @@ def _seed(db_session):
     now = utc_now()
     db_session.execute(models.tenants.insert().values(id=tenant_id, razon_social="T", nit="1", email_contacto="a@a.test", activo=1, created_at=now, updated_at=now))
     db_session.execute(models.tenant_settings.insert().values(tenant_id=tenant_id))
-    db_session.execute(models.users.insert().values(id=user_id, tenant_id=tenant_id, email="u@test.test", password_hash=PasswordHasher().hash("x"), full_name="U", role="BUSINESS_ADMIN", state="ACTIVE", created_at=now, updated_at=now))
+    db_session.execute(models.users.insert().values(id=user_id, tenant_id=tenant_id, email="u@test.test", password_hash=PasswordHasher().hash("x"), full_name="U", role="SELLER", state="ACTIVE", created_at=now, updated_at=now))
     db_session.execute(models.customers.insert().values(id=customer_id, tenant_id=tenant_id, nombre="C", created_at=now, updated_at=now, updated_by=user_id))
     db_session.commit()
     return tenant_id, user_id, customer_id
@@ -44,7 +52,7 @@ def _payload(customer_id, seller_id):
 
 def test_ac052_pdf_failure_does_not_consume_number(db_session):
     tenant_id, user_id, customer_id = _seed(db_session)
-    context = TenantContext(tenant_id, user_id, "BUSINESS_ADMIN", "corr")
+    context = TenantContext(tenant_id, user_id, "SELLER", "corr")
     service = QuoteService(db_session, SimpleNamespace(public_base_url="http://testserver"), pdf=FailingPdf())
     quote = service.create(context, _payload(customer_id, user_id))
 

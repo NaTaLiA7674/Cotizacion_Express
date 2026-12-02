@@ -4,6 +4,14 @@ from sqlalchemy.orm import Session
 from app.infrastructure.db import models
 
 
+def _date_bound(value: str | None, *, end: bool = False) -> str | None:
+    if not value:
+        return None
+    if len(value) == 10:
+        return f"{value}T23:59:59.999999Z" if end else f"{value}T00:00:00Z"
+    return value
+
+
 class ReportService:
     def __init__(self, db: Session) -> None:
         self.db = db
@@ -33,9 +41,9 @@ class ReportService:
         if status:
             conditions.append(models.quote_versions.c.status == status)
         if date_from:
-            conditions.append(models.quote_versions.c.created_at >= date_from)
+            conditions.append(models.quote_versions.c.created_at >= _date_bound(date_from))
         if date_to:
-            conditions.append(models.quote_versions.c.created_at <= date_to)
+            conditions.append(models.quote_versions.c.created_at <= _date_bound(date_to, end=True))
         if min_total is not None:
             conditions.append(models.quote_versions.c.total_cents >= min_total)
         if max_total is not None:
@@ -59,6 +67,14 @@ class ReportService:
             .group_by(models.quote_versions.c.status)
         ).all():
             by_status[row[0]] = int(row[1])
+
+        total_cents = int(
+            self.db.execute(
+                select(func.coalesce(func.sum(models.quote_versions.c.total_cents), 0)).where(and_(*conditions))
+            ).scalar_one()
+            or 0
+        )
+        accepted = by_status.get("ACEPTADA", 0) + by_status.get("CONVERTIDA", 0)
 
         latest_rows = self.db.execute(
             select(models.quote_versions)
@@ -91,6 +107,8 @@ class ReportService:
         return {
             "quotes_by_status": by_status,
             "quotes_total": total_quotes,
+            "average_amount": {"amount": f"{(total_cents / max(total_quotes, 1)) / 100:.2f}", "currency": "COP"},
+            "conversion_rate": f"{accepted / total_quotes:.4f}" if total_quotes else "0",
             "active_quotes_total_cents": active_total,
             "orders_total": orders_total,
             "items": [

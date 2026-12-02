@@ -51,6 +51,27 @@ a { color: inherit; }
 .table th { color: #667085; font-weight: 600; background: #fafbff; }
 .table .empty { text-align: center; color: #667085; padding: 28px; }
 
+.quote-catalog-picker, .quote-entry-grid { display: grid; gap: 12px; align-items: end; }
+.quote-catalog-picker { grid-template-columns: minmax(0, 1fr) auto; }
+.quote-entry-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+.quote-entry-grid > .field { min-width: 0; }
+.quote-entry-grid > .btn { width: 100%; min-height: 40px; }
+.quote-taxable-field input[type="checkbox"] { width: 20px; height: 20px; margin: 2px 0 0; padding: 0; }
+.quote-lines-table .table { min-width: 1080px; table-layout: fixed; }
+.quote-lines-table .table th { white-space: nowrap; }
+.quote-lines-table .table th:nth-child(1), .quote-lines-table .table td:nth-child(1) { width: 180px; }
+.quote-lines-table .table th:nth-child(2), .quote-lines-table .table td:nth-child(2) { width: 90px; }
+.quote-lines-table .table th:nth-child(3), .quote-lines-table .table td:nth-child(3) { width: 90px; }
+.quote-lines-table .table th:nth-child(4), .quote-lines-table .table td:nth-child(4) { width: 130px; }
+.quote-lines-table .table th:nth-child(5), .quote-lines-table .table td:nth-child(5) { width: 190px; }
+.quote-lines-table .table th:nth-child(6), .quote-lines-table .table td:nth-child(6) { width: 170px; }
+.quote-lines-table .table th:nth-child(7), .quote-lines-table .table td:nth-child(7) { width: 230px; }
+.quote-lines-table .table td input, .quote-lines-table .table td select { width: 100%; min-width: 0; }
+.quote-lines-table .table td:nth-child(5) .row { flex-wrap: nowrap; gap: 6px; }
+.quote-lines-table .table td:nth-child(5) .row > * { flex: 1 1 0; min-width: 0; }
+.quote-lines-table .table td:last-child .btn { white-space: nowrap; }
+.quote-charges-table .table { min-width: 560px; }
+
 .badge { display: inline-block; border-radius: 999px; padding: 3px 9px; font-size: 12px; font-weight: 700; background: #eef2ff; color: #3538cd; }
 .badge-emitida, .badge-enviada { background: #ecfdf3; color: #067647; }
 .badge-vencida, .badge-anulada, .badge-rechazada, .badge-cancelado { background: #fef3f2; color: #b42318; }
@@ -95,6 +116,9 @@ a { color: inherit; }
   .page-header h1 { font-size: 21px; }
   .card { padding: 14px; }
   .field { min-width: 0; }
+  .quote-catalog-picker { grid-template-columns: minmax(0, 1fr); }
+  .quote-catalog-picker > .btn { width: 100%; }
+  .quote-entry-grid { grid-template-columns: minmax(0, 1fr); }
   .auth-card { width: min(380px, calc(100vw - 24px)); padding: 20px; }
   .public-page { padding: 12px; }
   .public-card { padding: 16px; }

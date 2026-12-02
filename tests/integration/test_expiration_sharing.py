@@ -4,10 +4,10 @@ from sqlalchemy import select, update
 from app.api.deps import get_db
 from app.infrastructure.db import models
 from app.main import create_app
-from tests.integration.test_api_flow import _settings, _client
+from tests.integration.test_api_flow import _settings, _seller_client
 
 def test_public_token_expired_and_rotated(db_session):
-    client, headers = _client(db_session)
+    client, headers = _seller_client(db_session)
     customer = client.post("/api/v1/customers", headers={**headers, "Idempotency-Key": str(uuid4())}, json={"nombre":"C","nit":"1"}).json()
     seller_id = client.get("/api/v1/auth/session").json()["user_id"]
     quote = client.post("/api/v1/quotes", headers={**headers, "Idempotency-Key": str(uuid4())}, json={"customer_id":customer["id"],"seller_id":seller_id,"lines":[{"description":"S","quantity":1,"unit_price":{"amount":"100.00","currency":"COP"},"tax_rate":"0.00"}],"additional_charges":[],"conditions":""}).json()

@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 
+from reportlab.lib.colors import HexColor, black, white
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
@@ -54,19 +55,32 @@ class ReportLabRenderer(PdfPort):
         page = canvas.Canvas(buffer, pagesize=A4)
         width, height = A4
         y = height - 20 * mm
+        company = _text(settings.get("razon_social"), "Cotización Express")
+        brand_color = HexColor(_text(settings.get("primary_color"), "#2563EB"))
+        compact = settings.get("template_key") == "compact"
+
+        if compact:
+            page.setFillColor(brand_color)
+            page.rect(0, height - 11 * mm, width, 11 * mm, stroke=0, fill=1)
+            page.setFillColor(white)
+            page.setFont("Helvetica-Bold", 14)
+            page.drawString(20 * mm, height - 7.5 * mm, company)
+        else:
+            page.setFillColor(brand_color)
+            page.setFont("Helvetica-Bold", 16)
+            page.drawString(20 * mm, y, company)
+            page.setStrokeColor(brand_color)
+            page.line(20 * mm, y - 2 * mm, width - 20 * mm, y - 2 * mm)
 
         logo = settings.get("logo_blob")
         if logo:
-            try:
-                image_buffer = BytesIO(base64.b64decode(logo) if isinstance(logo, str) else logo)
-                from reportlab.lib.utils import ImageReader
+            image_bytes = base64.b64decode(logo, validate=True) if isinstance(logo, str) else logo
+            image_buffer = BytesIO(image_bytes)
+            from reportlab.lib.utils import ImageReader
 
-                page.drawImage(ImageReader(image_buffer), 20 * mm, y - 18 * mm, width=30 * mm, height=18 * mm)
-            except Exception:
-                pass
+            page.drawImage(ImageReader(image_buffer), 20 * mm, y - 18 * mm, width=30 * mm, height=18 * mm)
 
-        page.setFont("Helvetica-Bold", 16)
-        page.drawString(20 * mm, y, _text(settings.get("razon_social"), "Cotización Express"))
+        page.setFillColor(black)
         y -= 7 * mm
         page.setFont("Helvetica", 9)
         nit = _text(settings.get("nit"))
@@ -89,8 +103,10 @@ class ReportLabRenderer(PdfPort):
         title = f"Cotización {snapshot.get('quote_number', 'PREVIEW')} v{snapshot.get('version', 1)}"
         if preview:
             title = "VISTA PREVIA NO OFICIAL"
+        page.setFillColor(brand_color)
         page.setFont("Helvetica-Bold", 13)
         page.drawString(20 * mm, y, title)
+        page.setFillColor(black)
         y -= 8 * mm
         page.setFont("Helvetica", 9)
         cliente = _text((snapshot.get("customer") or {}).get("nombre"), "-")
@@ -103,16 +119,20 @@ class ReportLabRenderer(PdfPort):
 
         page.setFont("Helvetica-Bold", 9)
         page.drawString(20 * mm, y, "Descripción")
-        page.drawString(105 * mm, y, "Cant.")
-        page.drawString(125 * mm, y, "Vr. unitario")
-        page.drawString(160 * mm, y, "Total")
+        page.drawString(89 * mm, y, "Cant.")
+        page.drawString(103 * mm, y, "Vr. unit.")
+        page.drawString(129 * mm, y, "Desc.")
+        page.drawString(151 * mm, y, "Imp.")
+        page.drawRightString(width - 20 * mm, y, "Total")
         y -= 6 * mm
         page.setFont("Helvetica", 9)
         for line in snapshot.get("lines", [])[:40]:
-            page.drawString(20 * mm, y, _text(line.get("description"))[:55])
-            page.drawString(105 * mm, y, _text(line.get("quantity")))
-            page.drawString(125 * mm, y, _amount_text(line.get("unit_price")))
-            page.drawString(160 * mm, y, _amount_text(line.get("line_total")))
+            page.drawString(20 * mm, y, _text(line.get("description"))[:40])
+            page.drawString(89 * mm, y, _text(line.get("quantity")))
+            page.drawRightString(125 * mm, y, _amount_text(line.get("unit_price")))
+            page.drawRightString(148 * mm, y, _amount_text(line.get("line_discount")))
+            page.drawRightString(169 * mm, y, _amount_text(line.get("line_tax")))
+            page.drawRightString(width - 20 * mm, y, _amount_text(line.get("line_total")))
             y -= 5 * mm
             if y < 35 * mm:
                 page.showPage()
@@ -121,13 +141,28 @@ class ReportLabRenderer(PdfPort):
         y -= 5 * mm
         for additional in snapshot.get("additionals", [])[:20]:
             page.drawString(20 * mm, y, f"Adicional: {_text(additional.get('description'))}")
+            page.drawRightString(125 * mm, y, _amount_text(additional.get("amount")))
+            page.drawRightString(169 * mm, y, _amount_text(additional.get("tax")))
             page.drawRightString(width - 20 * mm, y, _amount_text(additional.get("total")))
             y -= 5 * mm
 
         y -= 8 * mm
         totals = snapshot.get("totals") or {}
+        page.setFont("Helvetica", 9)
+        for label, key in (
+            ("Subtotal", "subtotal"),
+            ("Descuentos por línea", "line_discounts"),
+            ("Descuento global", "global_discount"),
+            ("Base gravable", "taxable_base"),
+            ("Impuestos", "taxes"),
+        ):
+            page.drawRightString(width - 55 * mm, y, label)
+            page.drawRightString(width - 20 * mm, y, _amount_text(totals.get(key), include_currency=key == "taxes"))
+            y -= 5 * mm
+        page.setFillColor(brand_color)
         page.setFont("Helvetica-Bold", 10)
         page.drawRightString(width - 20 * mm, y, f"TOTAL {_amount_text(totals.get('total'), include_currency=True)}")
+        page.setFillColor(black)
         y -= 10 * mm
         page.setFont("Helvetica", 9)
         conditions = snapshot.get("conditions", "")

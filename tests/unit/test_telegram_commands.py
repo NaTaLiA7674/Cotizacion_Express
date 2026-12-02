@@ -41,6 +41,9 @@ def test_telegram_commands_and_miniapp(db_session):
     r = client.post("/telegram/webhook", headers={"X-Telegram-Bot-Api-Secret-Token":"secret"}, json={"update_id":1,"message":{"text":"/mis_cotizaciones","chat":{"id":"100"},"from":{"id":100}}})
     assert r.status_code == 200
     assert any("No hay cotizaciones" in m["text"] or "$" in m["text"] for m in fake.messages)
+    nueva = client.post("/telegram/webhook", headers={"X-Telegram-Bot-Api-Secret-Token":"secret"}, json={"update_id":2,"message":{"text":"/nueva","chat":{"id":"100"},"from":{"id":100}}})
+    assert nueva.status_code == 200
+    assert "Solo los vendedores" in fake.messages[-1]["text"]
     init_data = _sign({"id":100}, "test-token")
     s = client.post("/api/v1/telegram/miniapp/session", json={"initData": init_data})
     assert s.status_code == 200, s.text

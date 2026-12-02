@@ -293,11 +293,13 @@ class TelegramService:
         if text == "/ayuda":
             self.port.send_message(
                 chat_id,
-                "Comandos: /start /mis_cotizaciones /nueva /ayuda /configurar /vincular. "
                 (
-                    "Abre la aplicación completa desde el botón de abajo o el menú del bot."
-                    if self.settings.telegram_mini_app_url
-                    else "La Mini App requiere configurar TELEGRAM_MINI_APP_URL."
+                    "Comandos: /start /mis_cotizaciones /nueva /ayuda /configurar /vincular. "
+                    + (
+                        "Abre la aplicación completa desde el botón de abajo o el menú del bot."
+                        if self.settings.telegram_mini_app_url
+                        else "La Mini App requiere configurar TELEGRAM_MINI_APP_URL."
+                    )
                 ),
                 self._mini_app_markup("Abrir aplicación"),
             )
@@ -312,11 +314,19 @@ class TelegramService:
 
         internal = self._internal_link(chat_id)
         customer = self._customer_link(chat_id)
-        if not internal and not customer and not callback:
-            return self._neutral(chat_id)
-
         if callback:
             return self._handle_callback(callback, chat_id, internal, customer)
+        pending_response = self.db.execute(
+            select(models.telegram_pending_inputs).where(
+                models.telegram_pending_inputs.c.chat_id == chat_id,
+                models.telegram_pending_inputs.c.flow == "RESPONSE",
+                models.telegram_pending_inputs.c.expires_at > utc_now(),
+            )
+        ).mappings().first()
+        if pending_response:
+            return self._handle_customer_command(chat_id, text, customer)
+        if not internal and not customer:
+            return self._neutral(chat_id)
         if internal:
             return self._handle_internal_command(chat_id, text, internal, message)
         return self._handle_customer_command(chat_id, text, customer)
@@ -361,10 +371,15 @@ class TelegramService:
         if text == "/mis_cotizaciones":
             rows = self.db.execute(select(models.quote_versions).where(models.quote_versions.c.tenant_id == context.tenant_id, models.quote_versions.c.deleted_at.is_(None)).order_by(models.quote_versions.c.created_at.desc()).limit(5)).mappings().all()
             if not rows:
+                button_label, path = (
+                    ("Crear cotización", "cotizaciones/nueva")
+                    if context.role == "SELLER"
+                    else ("Ver cotizaciones", "cotizaciones")
+                )
                 self.port.send_message(
                     chat_id,
                     "No hay cotizaciones.",
-                    self._mini_app_markup("Crear cotización", "cotizaciones/nueva"),
+                    self._mini_app_markup(button_label, path),
                 )
             else:
                 msg = "\n".join([f"- {r['id'][:8]} {r['status']} ${int(r['total_cents'])/100:.2f}" for r in rows])
@@ -385,6 +400,10 @@ class TelegramService:
             self.db.commit()
             return {"ok": True}
         if text == "/nueva":
+            if context.role != "SELLER":
+                self.port.send_message(chat_id, "Solo los vendedores pueden crear cotizaciones.")
+                self.db.commit()
+                return {"ok": True}
             self.port.send_message(
                 chat_id,
                 "Abre la Mini App para crear y emitir una cotización."
@@ -399,15 +418,27 @@ class TelegramService:
         return {"ok": True}
 
     def _handle_customer_command(self, chat_id: str, text: str, link) -> dict:
-        pending = self.db.execute(select(models.telegram_pending_inputs).where(models.telegram_pending_inputs.c.chat_id == str(chat_id), models.telegram_pending_inputs.c.expires_at > utc_now()).order_by(models.telegram_pending_inputs.c.created_at.desc())).mappings().first()
+        pending = self.db.execute(
+            select(models.telegram_pending_inputs)
+            .where(
+                models.telegram_pending_inputs.c.chat_id == str(chat_id),
+                models.telegram_pending_inputs.c.flow == "RESPONSE",
+                models.telegram_pending_inputs.c.expires_at > utc_now(),
+            )
+        ).mappings().first()
         if pending:
             payload = json.loads(pending["payload_json"] or "{}")
             if pending["step"] == "CONFIRM_ACCEPT":
-                if text.strip().upper() == "SI":
-                    PublicQuoteService(self.db).respond(token=None, response_type="ACEPTAR", note="Confirmado por Telegram", occurred_at=utc_now(), channel="TELEGRAM", idempotency_key=f"tg-confirm:{pending['chat_id']}", quote_id=payload.get("quote_id"), tenant_id=payload.get("tenant_id"))
+                answer = text.strip().upper()
+                if answer == "SI":
+                    PublicQuoteService(self.db).respond(token=None, response_type="ACEPTAR", note="Confirmado por Telegram", occurred_at=utc_now(), channel="TELEGRAM", idempotency_key=f"tg-confirm:{pending['delivery_id']}", quote_id=payload.get("quote_id"), tenant_id=payload.get("tenant_id"))
                     self.port.send_message(chat_id, "Aceptación registrada.")
-                else:
+                elif answer == "NO":
                     self.port.send_message(chat_id, "Acción cancelada.")
+                else:
+                    self.port.send_message(chat_id, "Responde SI para aceptar o NO para cancelar.")
+                    self.db.commit()
+                    return {"ok": True}
                 self.db.execute(update(models.telegram_pending_inputs).where(models.telegram_pending_inputs.c.chat_id == pending["chat_id"]).values(expires_at=utc_now()))
                 self.db.commit()
                 return {"ok": True}
@@ -421,7 +452,7 @@ class TelegramService:
                     self.port.send_message(chat_id, "Debes indicar un motivo.")
                     self.db.commit()
                     return {"ok": True}
-                PublicQuoteService(self.db).respond(token=None, response_type=payload.get("action"), note=note, occurred_at=utc_now(), channel="TELEGRAM", idempotency_key=f"tg-reason:{pending['chat_id']}", quote_id=payload.get("quote_id"), tenant_id=payload.get("tenant_id"))
+                PublicQuoteService(self.db).respond(token=None, response_type=payload.get("action"), note=note, occurred_at=utc_now(), channel="TELEGRAM", idempotency_key=f"tg-reason:{pending['delivery_id']}", quote_id=payload.get("quote_id"), tenant_id=payload.get("tenant_id"))
                 self.db.execute(update(models.telegram_pending_inputs).where(models.telegram_pending_inputs.c.chat_id == pending["chat_id"]).values(expires_at=utc_now()))
                 self.port.send_message(chat_id, "Respuesta registrada.")
                 self.db.commit()

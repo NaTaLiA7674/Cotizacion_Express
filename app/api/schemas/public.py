@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app.api.schemas.common import Totals
+from app.api.schemas.common import QuoteAdditionalView, Totals
 
 
 class PublicQuoteView(BaseModel):
@@ -12,6 +12,7 @@ class PublicQuoteView(BaseModel):
     issue_date: str
     valid_until: str
     lines: list[dict]
+    additional_charges: list[QuoteAdditionalView]
     totals: Totals
     conditions: str
     can_respond: bool

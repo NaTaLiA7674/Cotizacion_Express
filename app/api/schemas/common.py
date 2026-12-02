@@ -39,6 +39,19 @@ class QuoteLineView(BaseModel):
     tax_rate: str
 
 
+class QuoteAdditionalView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    description: str
+    unit: str
+    amount: Money
+    taxable: bool
+    tax_rate: str
+    tax: Money
+    total: Money
+
+
 class QuoteWarning(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -65,6 +78,7 @@ class QuoteVersionView(BaseModel):
     conditions: str = ""
     notes: str = ""
     lines: list[QuoteLineView] = Field(default_factory=list)
+    additional_charges: list[QuoteAdditionalView] = Field(default_factory=list)
     totals: Totals
     version: int
     has_pdf: bool = False

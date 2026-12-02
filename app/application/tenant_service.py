@@ -1,5 +1,6 @@
 import base64
 import binascii
+import json
 from io import BytesIO
 from typing import Any
 
@@ -147,15 +148,22 @@ class TenantService:
             "pricing_rules_json": config.get("pricing_rules_json", "{}"),
             "pricing_rules_version": config.get("pricing_rules_version", "v1"),
             "default_template_key": template or "default",
+            "discount_presets": json.loads(config["discount_presets_json"]),
         }
 
     def update_settings(self, context: TenantContext, payload: Any) -> dict:
         values = payload.model_dump(exclude_unset=True)
         logo = values.pop("logo", None)
+        remove_logo = values.pop("remove_logo", False)
         values.pop("identificacion", None)
+        if remove_logo and logo is not None:
+            raise ValidationError("No se puede cargar y eliminar el logo en la misma operación")
         if "days_valid" in values and not 1 <= values["days_valid"] <= 90:
             raise ValidationError("days_valid debe estar entre 1 y 90")
         template_key = values.pop("default_template_key", None)
+        discount_presets = values.pop("discount_presets", None)
+        if discount_presets is not None:
+            values["discount_presets_json"] = json.dumps(discount_presets)
         tenant_updates = {key: values.pop(key) for key in ("razon_social", "email_contacto", "telefono_contacto", "direccion", "contacto_nombre") if key in values}
         if "identificacion" in payload.model_fields_set:
             tenant_updates["nit"] = payload.identificacion
@@ -163,7 +171,10 @@ class TenantService:
             self.db.execute(
                 update(models.tenants).where(models.tenants.c.id == context.tenant_id).values(**tenant_updates)
             )
-        if logo is not None:
+        if remove_logo:
+            values["logo_blob"] = None
+            values["logo_mime"] = None
+        elif logo is not None:
             blob, mime = decode_logo(logo)
             values["logo_blob"] = blob
             values["logo_mime"] = mime

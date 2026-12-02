@@ -42,10 +42,12 @@ Configura la URL HTTPS del túnel en las variables anteriores y reinicia el back
 ## Inicio de sesión y uso
 
 1. En Telegram, abre el bot y pulsa **Iniciar**.
-2. Pulsa **Abrir Cotización Express**. La primera vez, inicia sesión con la cuenta del negocio dentro de la Mini App; ese inicio vincula la cuenta de Telegram. Las siguientes aperturas validan la identidad de Telegram y crean una sesión segura.
-3. Usa el botón de menú del bot o los comandos `/nueva`, `/mis_cotizaciones` y `/configurar` para abrir la pantalla correspondiente dentro de Telegram.
-4. Para vincular el chat de un cliente, abre su ficha en Clientes dentro de la Mini App y genera el enlace de Telegram. El cliente abre el enlace y pulsa **Iniciar**.
-5. Desde una cotización emitida y con el cliente vinculado, envíala por Telegram. El cliente puede responder desde los botones del mensaje; también puede consultar el documento en el portal público.
+2. Cada empleado usa su propia cuenta de Telegram. El administrador crea cuentas de negocio desde **Usuarios**; cada administrador o vendedor abre la Mini App e inicia sesión con sus credenciales. El primer inicio vincula ese chat con su usuario interno.
+3. El vendedor usa `/nueva` o la Mini App para registrar clientes y crear cotizaciones. El administrador usa `/configurar` para la configuración del negocio y `/mis_cotizaciones` para consultar la actividad; no crea cotizaciones iniciales.
+4. Para vincular a un cliente, el vendedor abre su ficha en **Clientes**, genera el enlace de Telegram y se lo envía al cliente. El cliente debe abrirlo desde su propio Telegram y pulsar **Iniciar**. No se debe abrir ese enlace desde la cuenta del empleado.
+5. Desde una cotización emitida, el vendedor la envía por Telegram. El bot entrega el PDF al chat de Telegram vinculado al registro del cliente, no al chat del vendedor que pulsa **Enviar**. El cliente puede responder desde los botones del mensaje y consultar el documento en el portal público.
+
+Los reportes de métricas se consultan en la aplicación; actualmente no existe una acción para enviarlos por Telegram. Si una cotización llega a la cuenta del empleado, revisa el vínculo de Telegram del cliente: probablemente se vinculó al registro del cliente la misma cuenta del empleado.
 
 La Mini App usa las mismas rutas y permisos del backend que la SPA. El backend sigue siendo responsable de autenticación, autorización, validación y persistencia.
 

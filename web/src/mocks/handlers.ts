@@ -18,6 +18,7 @@ import type {
   Order,
   PlatformTenant,
   Quote,
+  QuoteAdditional,
   QuoteItem,
   QuoteVersion,
   Tax,
@@ -42,6 +43,27 @@ function forbidden() {
 
 function badRequest(fieldErrors?: Record<string, string>) {
   return problem(422, t('errors.422.title'), t('errors.422.detail'), undefined, fieldErrors);
+}
+
+function discountPresetError(body: Record<string, unknown>) {
+  const allowed = new Set(db.settings.discount_presets.map((value) => Number(value).toFixed(2)));
+  const lines = Array.isArray(body.lines) ? body.lines : [];
+  for (const candidate of lines) {
+    const line = candidate as Record<string, unknown>;
+    const discount = line.line_discount as Record<string, unknown> | null;
+    if (!discount || Number(discount.value) === 0) continue;
+    if (discount.type === 'AMOUNT') {
+      return problem(400, 'Descuento no permitido', 'Solo se permiten porcentajes configurados por el administrador.', 'discount_type_not_allowed');
+    }
+    if (!allowed.has(Number(discount.value).toFixed(2))) {
+      return problem(400, 'Descuento no permitido', 'El porcentaje debe estar configurado por el administrador.', 'discount_preset_not_allowed');
+    }
+  }
+  const globalDiscount = body.global_discount as Record<string, unknown> | null;
+  if (globalDiscount && Number(globalDiscount.value) > 0 && !allowed.has(Number(globalDiscount.value).toFixed(2))) {
+    return problem(400, 'Descuento no permitido', 'El porcentaje debe estar configurado por el administrador.', 'discount_preset_not_allowed');
+  }
+  return null;
 }
 
 function conflict(detail: string, code?: string) {
@@ -69,18 +91,99 @@ function money(valueCents: number, currency: string): Money {
   return { amount: (valueCents / 100).toFixed(2), currency };
 }
 
-function computeTotals(items: QuoteItem[], currency: string): Totals {
-  const subtotal = items.reduce(
-    (sum, item) => sum + Math.round(Number(item.quantity) * cents(item.unit_price.amount)) - cents(item.discount.amount),
-    0
-  );
-  const taxRate = Number(db.settings.tax_rate);
-  const taxes = db.taxes.filter((tax) => tax.active).map((tax) => ({
-    name: tax.name,
-    ...money(Math.round(subtotal * Number(tax.rate) || subtotal * taxRate), currency)
-  })) as unknown as Money[];
-  const taxTotal = taxes.reduce((sum, tax) => sum + cents(tax.amount), 0);
-  return { subtotal: money(subtotal, currency), taxes, total: money(subtotal + taxTotal, currency) };
+function calculateBody(body: Record<string, unknown>, currency = 'COP'): { items: QuoteItem[]; additional_charges: QuoteAdditional[]; totals: Totals } {
+  const rawLines = Array.isArray(body.lines) ? body.lines : Array.isArray(body.items) ? body.items : [];
+  const lines = rawLines.map((entry, index) => {
+    const row = entry as Record<string, unknown>;
+    const unitPrice = row.unit_price as { amount?: string } | undefined;
+    const discount = row.line_discount as { type?: string; value?: string } | undefined;
+    const legacyDiscount = row.discount as { amount?: string } | undefined;
+    const quantity = Math.max(1, Number(row.quantity) || 1);
+    const unitAmount = Number(unitPrice?.amount ?? 0);
+    const base = quantity * unitAmount;
+    const discountType = discount?.type ?? 'AMOUNT';
+    const discountValue = Number(discount?.value ?? legacyDiscount?.amount ?? 0);
+    const discountAmount = discountType === 'PERCENT' ? base * discountValue / 100 : discountValue;
+    return {
+      id: String(row.id ?? `line-${index + 1}`),
+      catalog_item_id: row.catalog_item_id == null ? null : String(row.catalog_item_id),
+      description: String(row.description ?? ''),
+      unit: String(row.unit ?? 'unidad'),
+      quantity,
+      unit_price: unitPrice ?? { amount: '0.00' },
+      discount_amount: Math.min(base, discountAmount),
+      tax_rate: Number(row.tax_rate ?? 0),
+      base
+    };
+  });
+  const subtotal = lines.reduce((sum, line) => sum + line.base, 0);
+  const lineDiscounts = lines.reduce((sum, line) => sum + line.discount_amount, 0);
+  const net = Math.max(0, subtotal - lineDiscounts);
+  const global = body.global_discount as { value?: string } | null;
+  const globalDiscount = net * Number(global?.value ?? 0) / 100;
+  const additionals = (Array.isArray(body.additional_charges) ? body.additional_charges : []).map((entry, index) => {
+    const row = entry as Record<string, unknown>;
+    const amountValue = row.amount as { amount?: string } | undefined;
+    const value = Number(amountValue?.amount ?? 0);
+    const taxRate = row.taxable ? Number(row.tax_rate ?? 0) : 0;
+    const tax = value * taxRate / 100;
+    return {
+      id: `additional-${index + 1}`,
+      description: String(row.description ?? ''),
+      unit: String(row.unit ?? 'unidad'),
+      amount: { amount: value.toFixed(2), currency },
+      taxable: Boolean(row.taxable),
+      tax_rate: taxRate.toFixed(2),
+      tax: { amount: tax.toFixed(2), currency },
+      total: { amount: (value + tax).toFixed(2), currency },
+      value,
+      taxAmount: tax
+    };
+  });
+  const taxableBase = Math.max(0, net - globalDiscount);
+  const lineTaxes = lines.reduce((sum, line) => {
+    const share = net ? globalDiscount * (line.base - line.discount_amount) / net : 0;
+    return sum + Math.max(0, line.base - line.discount_amount - share) * line.tax_rate / 100;
+  }, 0);
+  const taxes = lineTaxes + additionals.reduce((sum, charge) => sum + charge.taxAmount, 0);
+  const total = taxableBase + lineTaxes + additionals.reduce((sum, charge) => sum + charge.value + charge.taxAmount, 0);
+  const round = (value: number) => Math.round(value * 100) / 100;
+  const items = lines.map((line) => {
+    const share = net ? globalDiscount * (line.base - line.discount_amount) / net : 0;
+    const taxable = Math.max(0, line.base - line.discount_amount - share);
+    const tax = taxable * line.tax_rate / 100;
+    return {
+    id: line.id,
+    catalog_item_id: line.catalog_item_id,
+    description: line.description,
+    unit: line.unit,
+    quantity: String(line.quantity),
+    unit_price: { amount: Number(line.unit_price.amount ?? 0).toFixed(2), currency },
+    discount: { amount: round(line.discount_amount).toFixed(2), currency },
+    line_total: { amount: round(taxable + tax).toFixed(2), currency }
+    };
+  });
+  return {
+    items,
+    additional_charges: additionals.map((charge) => ({
+      id: charge.id,
+      description: charge.description,
+      unit: charge.unit,
+      amount: charge.amount,
+      taxable: charge.taxable,
+      tax_rate: charge.tax_rate,
+      tax: charge.tax,
+      total: charge.total
+    })),
+    totals: {
+      subtotal: { amount: round(subtotal).toFixed(2), currency },
+      taxes: [{ amount: round(taxes).toFixed(2), currency }],
+      total: { amount: round(total).toFixed(2), currency },
+      line_discounts: { amount: round(lineDiscounts).toFixed(2), currency },
+      global_discount: { amount: round(globalDiscount).toFixed(2), currency },
+      taxable_base: { amount: round(taxableBase).toFixed(2), currency }
+    }
+  };
 }
 
 function validateItems(raw: unknown): { items: QuoteItem[]; errors: Record<string, string> } {
@@ -92,16 +195,18 @@ function validateItems(raw: unknown): { items: QuoteItem[]; errors: Record<strin
     const unitPrice = item.unit_price?.amount ?? '0';
     const discount = item.discount?.amount ?? '0';
     if (!Number.isFinite(quantity) || quantity <= 0) errors[`items.${index}.quantity`] = t('validation.positive');
-    if (!Number.isFinite(Number(unitPrice)) || Number(unitPrice) <= 0) errors[`items.${index}.unit_price`] = t('validation.positive');
+    if (!Number.isFinite(Number(unitPrice)) || Number(unitPrice) < 0) errors[`items.${index}.unit_price`] = t('validation.number');
     if (Number(discount) < 0) errors[`items.${index}.discount`] = t('validation.number');
     return {
       id: item.id ?? `qi-${index + 1}`,
       catalog_item_id: item.catalog_item_id ?? null,
       description: item.description ?? '',
+      unit: item.unit ?? 'unidad',
       quantity: String(quantity || 0),
       unit_price: { amount: String(unitPrice), currency: item.unit_price?.currency ?? db.settings.currency },
       discount: { amount: String(discount), currency: item.discount?.currency ?? db.settings.currency },
-      line_total: money(Math.max(0, Math.round(quantity * cents(String(unitPrice)) - cents(String(discount)))), db.settings.currency)
+      line_total: money(Math.max(0, Math.round(quantity * cents(String(unitPrice)) - cents(String(discount)))), db.settings.currency),
+      tax_rate: item.tax_rate
     };
   });
   if (items.length === 0) errors.items = t('quotes.missingItems');
@@ -113,8 +218,10 @@ function buildQuote(body: Record<string, unknown>): Quote | HttpResponse<Default
   if (!db.customers.some((customer) => customer.id === customerId)) {
     return badRequest({ customer_id: t('validation.required') });
   }
-  const { items, errors } = validateItems(body.items);
+  const { errors } = validateItems(body.items);
   if (Object.keys(errors).length > 0) return badRequest(errors);
+  const calculated = calculateBody(body, db.settings.currency);
+  const sellerId = String(body.seller_id ?? currentUser()?.id ?? '');
   return {
     id: `q-${db.quotes.length + 1}`,
     code: '',
@@ -122,8 +229,11 @@ function buildQuote(body: Record<string, unknown>): Quote | HttpResponse<Default
     status: 'BORRADOR',
     customer_id: customerId,
     customer_name: db.customers.find((customer) => customer.id === customerId)?.name ?? '',
-    items,
-    totals: computeTotals(items, db.settings.currency),
+    seller_id: sellerId,
+    global_discount_rate: String((body.global_discount as { value?: string } | null)?.value ?? '0.00'),
+    items: calculated.items,
+    additional_charges: calculated.additional_charges,
+    totals: calculated.totals,
     notes_internal: String(body.notes_internal ?? ''),
     notes_public: String(body.notes_public ?? ''),
     valid_until: String(body.valid_until ?? isoFuture(db.settings.quote_validity_days)),
@@ -235,7 +345,13 @@ export const handlers = [
     const guard = sessionGuard(request, true);
     if (guard instanceof HttpResponse) return guard;
     const body = (await request.json()) as Partial<typeof db.settings>;
-    db.settings = { ...db.settings, ...body, features: { ...db.settings.features, ...(body.features ?? {}) } };
+    const { logo, remove_logo, ...updates } = body;
+    db.settings = {
+      ...db.settings,
+      ...updates,
+      logo_mime: remove_logo ? null : logo ? 'image/png' : db.settings.logo_mime,
+      features: { ...db.settings.features, ...(body.features ?? {}) }
+    };
     audit('PATCH', 'tenant_settings', 't-1');
     return HttpResponse.json(db.settings);
   }),
@@ -328,12 +444,14 @@ export const handlers = [
   http.post('*/api/v1/customers', async ({ request }) => {
     const guard = sessionGuard(request);
     if (guard instanceof HttpResponse) return guard;
+    if (guard.role !== 'SELLER') return forbidden();
     const body = (await request.json()) as Partial<Customer>;
-    if (!body.name || !body.document) return badRequest({ name: t('validation.required') });
+    if (!body.name) return badRequest({ name: t('validation.required') });
     const customer: Customer = {
       id: `c-${db.customers.length + 1}`,
       name: body.name,
-      document: body.document,
+      customer_type: body.customer_type ?? 'PERSONA',
+      document: body.document ?? '',
       email: body.email ?? '',
       phone: body.phone ?? '',
       address: body.address ?? '',
@@ -388,7 +506,7 @@ export const handlers = [
   }),
 
   http.get('*/api/v1/categories', ({ request }) => {
-    const guard = sessionGuard(request, true);
+    const guard = sessionGuard(request);
     if (guard instanceof HttpResponse) return guard;
     return HttpResponse.json(db.categories);
   }),
@@ -404,7 +522,7 @@ export const handlers = [
   }),
 
   http.get('*/api/v1/catalog-items', ({ request }) => {
-    const guard = sessionGuard(request, true);
+    const guard = sessionGuard(request);
     if (guard instanceof HttpResponse) return guard;
     return HttpResponse.json(db.items);
   }),
@@ -418,11 +536,13 @@ export const handlers = [
       id: `i-${db.items.length + 1}`,
       name: body.name,
       code: body.code ?? '',
+      reference: body.reference ?? '',
       description: body.description ?? '',
       unit_price: body.unit_price,
       category_id: body.category_id ?? db.categories[0]?.id ?? '',
       unit: body.unit ?? 'unidad',
-      active: true
+      active: true,
+      default_tax_id: body.default_tax_id ?? null
     };
     db.items.push(item);
     return HttpResponse.json(item, { status: 201 });
@@ -438,7 +558,7 @@ export const handlers = [
   }),
 
   http.get('*/api/v1/taxes', ({ request }) => {
-    const guard = sessionGuard(request, true);
+    const guard = sessionGuard(request);
     if (guard instanceof HttpResponse) return guard;
     return HttpResponse.json(db.taxes);
   }),
@@ -470,11 +590,25 @@ export const handlers = [
   http.post('*/api/v1/quotes', async ({ request }) => {
     const guard = sessionGuard(request);
     if (guard instanceof HttpResponse) return guard;
-    const quote = buildQuote((await request.json()) as Record<string, unknown>);
+    if (guard.role !== 'SELLER') return forbidden();
+    const body = (await request.json()) as Record<string, unknown>;
+    const discountError = discountPresetError(body);
+    if (discountError) return discountError;
+    const quote = buildQuote(body);
     if (quote instanceof HttpResponse) return quote;
     db.quotes.unshift(quote);
     audit('CREATE', 'quote', quote.id);
     return HttpResponse.json(quote, { status: 201 });
+  }),
+
+  http.post('*/api/v1/quotes/preview', async ({ request }) => {
+    const guard = sessionGuard(request);
+    if (guard instanceof HttpResponse) return guard;
+    if (guard.role !== 'SELLER') return forbidden();
+    const body = (await request.json()) as Record<string, unknown>;
+    const discountError = discountPresetError(body);
+    if (discountError) return discountError;
+    return HttpResponse.json({ totals: calculateBody(body).totals });
   }),
 
   http.get('*/api/v1/quotes/:id', ({ request, params }) => {
@@ -505,7 +639,18 @@ export const handlers = [
       const { items, errors } = validateItems(body.items);
       if (Object.keys(errors).length) return badRequest(errors);
       quote.items = items;
-      quote.totals = computeTotals(items, db.settings.currency);
+    }
+    if (body.items !== undefined || body.global_discount_rate !== undefined) {
+      const globalDiscountRate = String(body.global_discount_rate ?? quote.global_discount_rate ?? '0.00');
+      quote.global_discount_rate = globalDiscountRate;
+      const calculated = calculateBody({
+        items: quote.items,
+        additional_charges: quote.additional_charges,
+        global_discount: Number(globalDiscountRate) > 0 ? { value: globalDiscountRate } : null
+      }, db.settings.currency);
+      quote.items = calculated.items;
+      quote.additional_charges = calculated.additional_charges;
+      quote.totals = calculated.totals;
     }
     if (body.notes_internal !== undefined) quote.notes_internal = String(body.notes_internal);
     if (body.notes_public !== undefined) quote.notes_public = String(body.notes_public);
@@ -644,6 +789,7 @@ export const handlers = [
   http.post('*/api/v1/quotes/:id/duplicate', ({ request, params }) => {
     const guard = sessionGuard(request);
     if (guard instanceof HttpResponse) return guard;
+    if (guard.role !== 'SELLER') return forbidden();
     const quote = findQuote(String(params.id));
     if (!quote) return problem(404, t('errors.404.title'), t('errors.404.detail'));
     const copy: Quote = {
@@ -707,9 +853,20 @@ export const handlers = [
   }),
 
   http.get('*/api/v1/reports/metrics', ({ request }) => {
-    const guard = sessionGuard(request, true);
+    const guard = sessionGuard(request);
     if (guard instanceof HttpResponse) return guard;
-    return HttpResponse.json(metrics());
+    const url = new URL(request.url);
+    return HttpResponse.json(metrics({
+      from_date: url.searchParams.get('from_date'),
+      to_date: url.searchParams.get('to_date'),
+      customer_id: url.searchParams.get('customer_id'),
+      seller_id: url.searchParams.get('seller_id'),
+      status: url.searchParams.get('status'),
+      min_total: url.searchParams.get('min_total'),
+      max_total: url.searchParams.get('max_total'),
+      page: url.searchParams.get('page'),
+      page_size: url.searchParams.get('page_size')
+    }));
   }),
 
   http.get('*/api/v1/audit-events', ({ request }) => {

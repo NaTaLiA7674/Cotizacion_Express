@@ -30,7 +30,7 @@ export function AppRoutes() {
       <Route element={<RequireAuth><Layout /></RequireAuth>}>
         <Route index element={<Navigate to="/cotizaciones" replace />} />
         <Route path="cotizaciones" element={<QuotesPage />} />
-        <Route path="cotizaciones/nueva" element={<RequireAuth roles={['ADMIN', 'SELLER']}><BuilderPage /></RequireAuth>} />
+        <Route path="cotizaciones/nueva" element={<RequireAuth roles={['SELLER']}><BuilderPage /></RequireAuth>} />
         <Route path="cotizaciones/:id" element={<QuoteDetailPage />} />
         <Route path="cotizaciones/:id/emitir" element={<IssuingPage />} />
         <Route path="cotizaciones/:id/compartir" element={<SharingPage />} />

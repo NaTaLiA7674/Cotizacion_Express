@@ -7,13 +7,13 @@ import { ToastProvider } from '../components/ToastProvider';
 import { db } from '../mocks/data';
 import { t } from '../i18n/es';
 
-function renderGuarded(path: string) {
+function renderGuarded(path: string, roles: ('ADMIN' | 'SELLER')[] = ['ADMIN']) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <ToastProvider>
         <SessionProvider>
           <Routes>
-            <Route path="/privado" element={<RequireAuth roles={['ADMIN']}><div>Contenido privado</div></RequireAuth>} />
+            <Route path="/privado" element={<RequireAuth roles={roles}><div>Contenido privado</div></RequireAuth>} />
             <Route path="/acceso-denegado" element={<div>{t('auth.denied.title')}</div>} />
             <Route path="/login" element={<div>{t('auth.login.title')}</div>} />
           </Routes>
@@ -39,6 +39,16 @@ describe('AC-021 y AC-037 guardas de permisos en UX', () => {
   it('permite el acceso al rol autorizado', async () => {
     db.currentUserId = 'u-1';
     renderGuarded('/privado');
+    await waitFor(() => expect(screen.getByText('Contenido privado')).toBeInTheDocument());
+  });
+
+  it('limita el constructor al rol vendedor', async () => {
+    db.currentUserId = 'u-1';
+    renderGuarded('/privado', ['SELLER']);
+    await waitFor(() => expect(screen.getByText(t('auth.denied.title'))).toBeInTheDocument());
+
+    db.currentUserId = 'u-2';
+    renderGuarded('/privado', ['SELLER']);
     await waitFor(() => expect(screen.getByText('Contenido privado')).toBeInTheDocument());
   });
 });

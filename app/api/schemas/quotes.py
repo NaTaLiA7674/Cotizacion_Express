@@ -2,12 +2,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.schemas.common import Money, MoneyString, PercentString, QuoteVersionView, Totals
+from app.api.schemas.common import Money, PercentString, QuoteVersionView, Totals
 
 
 class DiscountRequest(BaseModel):
-    type: Literal["PERCENT", "AMOUNT"]
-    value: MoneyString
+    type: Literal["PERCENT"]
+    value: PercentString
+
+
+class GlobalDiscountRequest(BaseModel):
+    type: Literal["PERCENT"]
+    value: PercentString
 
 
 class LineRequest(BaseModel):
@@ -19,7 +24,7 @@ class LineRequest(BaseModel):
     quantity: int = Field(gt=0)
     unit_price: Money
     line_discount: DiscountRequest | None = None
-    tax_rate: PercentString = "0.00"
+    tax_rate: PercentString | None = None
 
 
 class AdditionalRequest(BaseModel):
@@ -40,7 +45,7 @@ class QuoteCreateRequest(BaseModel):
     seller_id: str
     lines: list[LineRequest]
     additional_charges: list[AdditionalRequest] = Field(default_factory=list)
-    global_discount: DiscountRequest | None = None
+    global_discount: GlobalDiscountRequest | None = None
     conditions: str = ""
     notes: str = ""
     valid_until: str | None = None
@@ -53,7 +58,7 @@ class QuotePatchRequest(BaseModel):
     seller_id: str | None = None
     lines: list[LineRequest] | None = None
     additional_charges: list[AdditionalRequest] | None = None
-    global_discount: DiscountRequest | None = None
+    global_discount: GlobalDiscountRequest | None = None
     conditions: str | None = None
     notes: str | None = None
     valid_until: str | None = None
@@ -115,6 +120,10 @@ class DuplicateRequest(BaseModel):
 class QuoteHistoryView(BaseModel):
     versions: list[QuoteVersionView]
     events: list[dict]
+
+
+class QuoteCalculationPreview(BaseModel):
+    totals: Totals
 
 
 class PreviewRequest(BaseModel):

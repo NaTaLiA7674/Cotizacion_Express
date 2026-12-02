@@ -3,6 +3,7 @@ import type {
   CatalogItem,
   Category,
   Customer,
+  CustomerType,
   DecisionType,
   Metrics,
   Money,
@@ -12,6 +13,8 @@ import type {
   PlatformTenant,
   PublicQuote,
   Quote,
+  QuoteAdditional,
+  QuoteReportItem,
   QuoteItem,
   QuoteResponse,
   QuoteStatus,
@@ -59,9 +62,10 @@ function moneyList(value: unknown): Money[] {
 
 export function adaptTotals(value: unknown): Totals {
   const raw = record(value);
+  const taxes = Array.isArray(raw.taxes) ? raw.taxes : raw.taxes ? [raw.taxes] : [];
   return {
     subtotal: asMoney(first(raw.subtotal, { amount: '0.00', currency: 'COP' })),
-    taxes: moneyList(raw.taxes),
+    taxes: moneyList(taxes),
     total: asMoney(first(raw.total, { amount: '0.00', currency: 'COP' })),
     line_discounts: raw.line_discounts === undefined ? undefined : asMoney(raw.line_discounts),
     global_discount: raw.global_discount === undefined ? undefined : asMoney(raw.global_discount),
@@ -99,6 +103,7 @@ export function adaptCustomer(value: unknown): Customer {
   return {
     id: text(first(raw.id, raw.customer_id)),
     name: text(first(raw.nombre, raw.name)),
+    customer_type: text(first(raw.customer_type, 'PERSONA')) as CustomerType,
     document: text(first(raw.nit, raw.document)),
     email: text(first(raw.email)),
     phone: text(first(raw.telefono, raw.phone)),
@@ -115,9 +120,10 @@ export function adaptCatalogItem(value: unknown): CatalogItem {
     id: text(raw.id),
     name: text(raw.name),
     code: text(first(raw.sku, raw.code)),
-    description: text(first(raw.reference, raw.description)),
+    reference: text(first(raw.reference)),
+    description: text(first(raw.description)),
     unit_price: asMoney(first(raw.unit_price, { amount: '0.00', currency: 'COP' })),
-    category_id: text(first(raw.category_id)),
+    category_id: raw.category_id == null ? null : text(raw.category_id),
     unit: text(raw.unit, 'unidad'),
     active: raw.active === undefined ? true : Boolean(raw.active),
     default_tax_id: raw.default_tax_id === undefined ? undefined : text(raw.default_tax_id)
@@ -142,15 +148,36 @@ export function adaptQuoteItem(value: unknown, index: number): QuoteItem {
     id: text(first(raw.id), `line-${index + 1}`),
     catalog_item_id: raw.catalog_item_id === undefined ? null : text(raw.catalog_item_id) || null,
     description: text(first(raw.description, raw.name)),
+    unit: text(raw.unit, 'unidad'),
     quantity: text(first(raw.quantity), '1'),
     unit_price: price,
     discount: asMoney(first(raw.discount, raw.line_discount, { amount: '0.00', currency: price.currency }), price.currency),
-    line_total: total
+    line_total: total,
+    tax_rate: text(raw.tax_rate) || undefined
+  };
+}
+
+function adaptAdditional(value: unknown, index: number): QuoteAdditional {
+  const raw = record(value);
+  return {
+    id: text(raw.id, `additional-${index + 1}`),
+    description: text(raw.description),
+    unit: text(raw.unit, 'unidad'),
+    amount: asMoney(first(raw.amount, { amount: '0.00', currency: 'COP' })),
+    taxable: Boolean(raw.taxable),
+    tax_rate: text(raw.tax_rate, '0.00'),
+    tax: asMoney(first(raw.tax, { amount: '0.00', currency: 'COP' })),
+    total: asMoney(first(raw.total, { amount: '0.00', currency: 'COP' }))
   };
 }
 
 export function adaptQuote(value: unknown, customerName = ''): Quote {
   const raw = record(value);
+  const globalDiscountRate = raw.global_discount_rate !== undefined
+    ? text(raw.global_discount_rate)
+    : raw.global_discount_bp !== undefined
+      ? (Number(raw.global_discount_bp) / 100).toFixed(2)
+      : undefined;
   return {
     id: text(first(raw.id, raw.quote_id)),
     code: text(first(raw.quote_number, raw.code)),
@@ -159,7 +186,10 @@ export function adaptQuote(value: unknown, customerName = ''): Quote {
     status: text(first(raw.status, 'BORRADOR')) as QuoteStatus,
     customer_id: text(first(raw.customer_id)),
     customer_name: text(first(raw.customer_name, customerName)),
+    seller_id: text(raw.seller_id) || undefined,
+    global_discount_rate: globalDiscountRate,
     items: list(first(raw.lines, raw.items)).map(adaptQuoteItem),
+    additional_charges: list(raw.additional_charges).map(adaptAdditional),
     totals: adaptTotals(raw.totals),
     notes_internal: text(first(raw.notes, raw.notes_internal)),
     notes_public: text(first(raw.conditions, raw.notes_public)),
@@ -198,6 +228,7 @@ export function adaptPublicQuote(value: unknown): PublicQuote {
     customer_name: text(first(raw.customer_nombre, raw.customer_name)),
     valid_until: text(first(raw.valid_until)),
     items: list(first(raw.lines, raw.items)).map(adaptQuoteItem),
+    additional_charges: list(raw.additional_charges).map(adaptAdditional),
     totals: adaptTotals(raw.totals),
     notes_public: text(first(raw.conditions, raw.notes_public)),
     status: text(first(raw.status, 'BORRADOR')) as QuoteStatus,
@@ -305,7 +336,10 @@ export function adaptTenantSettings(value: unknown): TenantSettings {
     quote_prefix: text(raw.quote_prefix) || undefined,
     order_prefix: text(raw.order_prefix) || undefined,
     conditions: text(raw.conditions) || undefined,
-    conversion_enabled: raw.conversion_enabled === undefined ? undefined : Boolean(raw.conversion_enabled)
+    conversion_enabled: raw.conversion_enabled === undefined ? undefined : Boolean(raw.conversion_enabled),
+    logo_mime: text(raw.logo_mime) || null,
+    default_template_key: text(first(raw.default_template_key, 'default')) as TenantSettings['default_template_key'],
+    discount_presets: Array.isArray(raw.discount_presets) ? raw.discount_presets.map((value) => text(value)) : []
   };
 }
 
@@ -331,7 +365,22 @@ export function adaptMetrics(value: unknown): Metrics {
       const row = record(entry);
       return { month: text(row.month), count: text(row.count, '0') };
     }) : [],
-    by_status: byStatus
+    by_status: byStatus,
+    quote_rows: list(first(raw.items, raw.quote_rows)).map((entry) => {
+      const row = record(entry);
+      return {
+        id: text(row.id),
+        base_id: text(row.base_id),
+        status: text(row.status) as QuoteReportItem['status'],
+        customer_id: text(row.customer_id),
+        seller_id: text(row.seller_id),
+        total: moneyFromCents(row.total_cents),
+        created_at: text(row.created_at)
+      };
+    }),
+    total_matching: Number(first(raw.total_matching, raw.quotes_total, 0)),
+    page: Number(first(raw.page, 1)),
+    page_size: Number(first(raw.page_size, raw.pageSize, 50))
   };
 }
 
