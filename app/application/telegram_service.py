@@ -18,6 +18,7 @@ from app.application.public_quote_service import PublicQuoteService
 from app.application.quote_service import QuoteService
 from app.application.sharing_service import SharingService
 from app.application.tenant_context import TenantContext
+from app.application.tenant_service import TenantService
 from app.domain.errors import ConflictError, ForbiddenError, NotFoundError, TelegramDisabled, TelegramNotLinked, UnauthorizedError
 from app.domain.money import Money
 from app.domain.ports import TelegramPort
@@ -30,6 +31,7 @@ from app.settings import Settings
 COMMANDS = [
     {"command": "start", "description": "Iniciar o vincular"},
     {"command": "menu", "description": "Ver opciones disponibles"},
+    {"command": "crear_negocio", "description": "Registrar un negocio"},
     {"command": "mis_cotizaciones", "description": "Ver mis cotizaciones"},
     {"command": "nueva", "description": "Crear cotización"},
     {"command": "ayuda", "description": "Ayuda"},
@@ -124,6 +126,16 @@ class TelegramService:
             return "menu" if normalized in {"menu", "inicio", "start"} else "help"
         if normalized in {"mis cotizaciones", "ver cotizaciones"}:
             return "quotes"
+        if normalized in {
+            "crear negocio",
+            "crear mi negocio",
+            "registrar negocio",
+            "registrar mi negocio",
+            "nuevo negocio",
+            "nueva empresa",
+            "crear empresa",
+        }:
+            return "create_business"
         if normalized in {"nueva", "crear cotizacion", "nueva cotizacion"}:
             return "new_quote"
         words = set(normalized.split())
@@ -523,6 +535,259 @@ class TelegramService:
             select(models.telegram_customer_links).where(models.telegram_customer_links.c.chat_id == str(chat_id), models.telegram_customer_links.c.status == "LINKED")
         ).mappings().first()
 
+    def _telegram_identity_has_link(self, chat_id: str) -> bool:
+        user_link = self.db.execute(
+            select(models.telegram_user_links.c.user_id).where(
+                models.telegram_user_links.c.chat_id == str(chat_id)
+            )
+        ).first()
+        customer_link = self.db.execute(
+            select(models.telegram_customer_links.c.customer_id).where(
+                models.telegram_customer_links.c.chat_id == str(chat_id)
+            )
+        ).first()
+        return user_link is not None or customer_link is not None
+
+    @staticmethod
+    def _is_private_chat(message: dict, chat_id: str) -> bool:
+        chat = message.get("chat") or {}
+        sender = message.get("from") or {}
+        return chat.get("type") == "private" and str(sender.get("id") or "") == chat_id
+
+    def _business_registration_pending(self, chat_id: str):
+        return self.db.execute(
+            select(models.telegram_pending_inputs).where(
+                models.telegram_pending_inputs.c.chat_id == str(chat_id),
+                models.telegram_pending_inputs.c.flow == "BUSINESS_REGISTRATION",
+                models.telegram_pending_inputs.c.expires_at > utc_now(),
+            )
+        ).mappings().first()
+
+    def _save_business_registration(self, chat_id: str, step: str, payload: dict) -> None:
+        expires = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat().replace("+00:00", "Z")
+        self.db.execute(
+            models.telegram_pending_inputs.delete().where(
+                models.telegram_pending_inputs.c.chat_id == str(chat_id),
+                models.telegram_pending_inputs.c.expires_at <= utc_now(),
+            )
+        )
+        existing = self.db.execute(
+            select(models.telegram_pending_inputs.c.chat_id).where(
+                models.telegram_pending_inputs.c.chat_id == str(chat_id)
+            )
+        ).scalar_one_or_none()
+        values = {
+            "flow": "BUSINESS_REGISTRATION",
+            "step": step,
+            "action": "CREATE_TENANT",
+            "delivery_id": None,
+            "payload_json": json.dumps(payload, ensure_ascii=False),
+            "expires_at": expires,
+        }
+        if existing:
+            self.db.execute(
+                update(models.telegram_pending_inputs)
+                .where(
+                    models.telegram_pending_inputs.c.chat_id == str(chat_id),
+                    models.telegram_pending_inputs.c.flow == "BUSINESS_REGISTRATION",
+                )
+                .values(**values)
+            )
+        else:
+            self.db.execute(
+                models.telegram_pending_inputs.insert().values(
+                    chat_id=str(chat_id),
+                    **values,
+                )
+            )
+        self.db.commit()
+
+    def _clear_business_registration(self, chat_id: str) -> None:
+        self.db.execute(
+            models.telegram_pending_inputs.delete().where(
+                models.telegram_pending_inputs.c.chat_id == str(chat_id),
+                models.telegram_pending_inputs.c.flow == "BUSINESS_REGISTRATION",
+            )
+        )
+        self.db.commit()
+
+    def _unlinked_menu(self, chat_id: str, message: dict) -> dict:
+        if not self._is_private_chat(message, chat_id):
+            return self._neutral(chat_id)
+        if self._telegram_identity_has_link(chat_id):
+            self.port.send_message(
+                chat_id,
+                "Esta cuenta de Telegram ya está asociada a un usuario o cliente. "
+                "No puede registrar otro negocio desde esta cuenta.",
+                self._mini_app_markup("Abrir Mini App"),
+            )
+            return {"ok": True}
+        self.port.send_message(
+            chat_id,
+            "Bienvenido a Cotización Express. Si aún no tienes una cuenta vinculada, "
+            "puedes registrar tu negocio desde aquí. El correo que ingreses será el usuario "
+            "de acceso y no se verifica por correo; Telegram será la identidad inicial. "
+            "Al finalizar, recibirás un enlace de un solo uso para definir una contraseña.",
+            {
+                "keyboard": [["🏢 Crear mi negocio"], ["❓ Ayuda"]],
+                "resize_keyboard": True,
+                "is_persistent": True,
+            },
+        )
+        return {"ok": True}
+
+    def _start_business_registration(self, chat_id: str, message: dict) -> dict:
+        if not self._is_private_chat(message, chat_id):
+            self.port.send_message(chat_id, "Por seguridad, registra el negocio en un chat privado con el bot.")
+            return {"ok": True}
+        if self._telegram_identity_has_link(chat_id):
+            self.port.send_message(chat_id, "Esta cuenta de Telegram ya está asociada a un usuario o cliente.")
+            return {"ok": True}
+        pending = self.db.execute(
+            select(models.telegram_pending_inputs).where(
+                models.telegram_pending_inputs.c.chat_id == str(chat_id),
+                models.telegram_pending_inputs.c.expires_at > utc_now(),
+            )
+        ).mappings().first()
+        if pending and pending["flow"] != "BUSINESS_REGISTRATION":
+            self.port.send_message(
+                chat_id,
+                "Ya tienes otra operación pendiente. Finalízala o espera a que venza antes de iniciar un registro.",
+            )
+            return {"ok": True}
+        self._save_business_registration(chat_id, "razon_social", {})
+        self.port.send_message(
+            chat_id,
+            "Vamos a registrar tu negocio. Escribe su nombre o razón social. "
+            "El correo del administrador no se verificará; el acceso inicial quedará "
+            "vinculado a este Telegram. Recibirás un enlace de un solo uso para definir "
+            "la contraseña. "
+            "Puedes cancelar en cualquier momento con /cancelar.",
+        )
+        return {"ok": True}
+
+    def _handle_business_registration(self, chat_id: str, text: str, message: dict, pending) -> dict:
+        if not self._is_private_chat(message, chat_id):
+            self.port.send_message(chat_id, "Por seguridad, continúa el registro en un chat privado con el bot.")
+            return {"ok": True}
+        if self._telegram_identity_has_link(chat_id):
+            self._clear_business_registration(chat_id)
+            self.port.send_message(chat_id, "Esta cuenta de Telegram ya está asociada a un usuario o cliente.")
+            return {"ok": True}
+
+        normalized = text.strip()
+        if normalized.lower() in {"/cancelar", "cancelar", "/cancel"}:
+            self._clear_business_registration(chat_id)
+            self.port.send_message(chat_id, "Registro cancelado. Escribe /menu si deseas volver a empezar.")
+            return {"ok": True}
+
+        payload = json.loads(pending["payload_json"] or "{}")
+        step = pending["step"]
+        if step == "confirm":
+            if normalized.lower() not in {"confirmar", "si", "sí"}:
+                self.port.send_message(chat_id, "Escribe CONFIRMAR para crear el negocio o /cancelar para salir.")
+                return {"ok": True}
+            try:
+                result = TenantService(self.db, self.settings).create_telegram_tenant(
+                    chat_id=chat_id,
+                    razon_social=payload["razon_social"],
+                    nit=payload["nit"],
+                    email_contacto=payload["email_contacto"],
+                    telefono_contacto=payload.get("telefono_contacto"),
+                    direccion=payload.get("direccion"),
+                    contacto_nombre=payload["admin_full_name"],
+                    admin_email=payload["admin_email"],
+                    admin_full_name=payload["admin_full_name"],
+                )
+            except ConflictError as error:
+                self._clear_business_registration(chat_id)
+                self.port.send_message(
+                    chat_id,
+                    f"No se pudo registrar: {error}. Escribe /crear_negocio para intentarlo de nuevo.",
+                )
+                return {"ok": True}
+            self._clear_business_registration(chat_id)
+            self.port.send_message(
+                chat_id,
+                f"Negocio «{payload['razon_social']}» creado y activo. "
+                "Tu cuenta quedó vinculada como administrador del negocio. "
+                f"Correo de acceso: {payload['admin_email']}. "
+                "El correo no se verificó; Telegram es la identidad inicial. "
+                "Usa el enlace de configuración para elegir una contraseña. "
+                "También puedes abrir la Mini App con esta cuenta de Telegram.",
+                {
+                    "inline_keyboard": [
+                        [{"text": "Crear contraseña", "url": result["password_setup_url"]}],
+                        *(
+                            [[{"text": "Abrir Mini App", "web_app": {"url": self.settings.telegram_mini_app_url}}]]
+                            if self.settings.telegram_mini_app_url
+                            else []
+                        ),
+                    ]
+                },
+            )
+            return {"ok": True}
+
+        optional_fields = {"telefono_contacto", "direccion"}
+        if step in optional_fields and normalized.lower() in {"omitir", "ninguno", "-"}:
+            payload[step] = None
+        else:
+            if not normalized:
+                self.port.send_message(chat_id, "El dato es obligatorio. Escribe un valor o /cancelar.")
+                return {"ok": True}
+            if normalized.startswith("/") and normalized.lower() != "/omitir":
+                self.port.send_message(
+                    chat_id,
+                    "Continúa con el dato solicitado o escribe /cancelar para salir.",
+                )
+                return {"ok": True}
+            field_limits = {
+                "razon_social": 200,
+                "nit": 100,
+                "email_contacto": 254,
+                "telefono_contacto": 50,
+                "direccion": 500,
+                "contacto_nombre": 120,
+                "admin_email": 254,
+            }
+            if len(normalized) > field_limits[step]:
+                self.port.send_message(chat_id, "El dato es demasiado largo. Inténtalo de nuevo.")
+                return {"ok": True}
+            if step in {"email_contacto", "admin_email"} and not re.fullmatch(
+                r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized
+            ):
+                self.port.send_message(chat_id, "Escribe un correo válido.")
+                return {"ok": True}
+            payload[step] = normalized.lower() if step in {"email_contacto", "admin_email"} else normalized
+
+        next_steps = {
+            "razon_social": ("nit", "Escribe la identificación tributaria o legal del negocio."),
+            "nit": ("email_contacto", "Escribe el correo de contacto del negocio."),
+            "email_contacto": ("telefono_contacto", "Escribe el teléfono de contacto o /omitir."),
+            "telefono_contacto": ("direccion", "Escribe la dirección del negocio o /omitir."),
+            "direccion": ("contacto_nombre", "Escribe el nombre de la persona administradora."),
+            "contacto_nombre": ("admin_email", "Escribe el correo que usará para iniciar sesión."),
+            "admin_email": ("confirm", ""),
+        }
+        next_step, prompt = next_steps[step]
+        if next_step == "confirm":
+            payload["admin_full_name"] = payload.pop("contacto_nombre")
+            self._save_business_registration(chat_id, next_step, payload)
+            self.port.send_message(
+                chat_id,
+                "Confirma los datos:\n"
+                f"Negocio: {payload['razon_social']}\n"
+                f"Identificación: {payload['nit']}\n"
+                f"Correo de contacto: {payload['email_contacto']}\n"
+                f"Administrador: {payload['admin_full_name']} ({payload['admin_email']})\n\n"
+                "Escribe CONFIRMAR para crear el negocio o /cancelar para salir.",
+            )
+            return {"ok": True}
+
+        self._save_business_registration(chat_id, next_step, payload)
+        self.port.send_message(chat_id, prompt)
+        return {"ok": True}
+
     def _context_for_internal(self, link, correlation_id: str = "telegram") -> TenantContext:
         user = self.db.execute(select(models.users).where(models.users.c.id == link["user_id"])).mappings().first()
         if not user:
@@ -686,6 +951,14 @@ class TelegramService:
                     self._context_for_internal(internal) if internal else None,
                 )
             return self._handle_callback(callback, chat_id, internal, customer)
+        if internal or customer:
+            if self._business_registration_pending(chat_id):
+                self._clear_business_registration(chat_id)
+        else:
+            registration = self._business_registration_pending(chat_id)
+            if registration:
+                return self._handle_business_registration(chat_id, text, message, registration)
+
         pending_response = self.db.execute(
             select(models.telegram_pending_inputs).where(
                 models.telegram_pending_inputs.c.chat_id == chat_id,
@@ -696,7 +969,11 @@ class TelegramService:
         if pending_response:
             return self._handle_customer_command(chat_id, text, customer)
         if not internal and not customer:
-            return self._neutral(chat_id)
+            if self._intent(text) == "create_business":
+                return self._start_business_registration(chat_id, message)
+            if self._intent(text) in {"menu", "help"}:
+                return self._unlinked_menu(chat_id, message)
+            return self._unlinked_menu(chat_id, message)
         if internal:
             return self._handle_internal_command(chat_id, text, internal, message)
         return self._handle_customer_command(chat_id, text, customer)
@@ -762,6 +1039,13 @@ class TelegramService:
             return {"ok": True}
 
         intent = self._intent(text)
+        if intent == "create_business":
+            self.port.send_message(
+                chat_id,
+                "Las cuentas internas ya vinculadas no pueden registrar otro negocio.",
+                self._menu_markup(context.role),
+            )
+            return {"ok": True}
         if intent in {"menu", "help"}:
             self._send_internal_menu(
                 chat_id,
@@ -869,6 +1153,14 @@ class TelegramService:
                 self.port.send_message(chat_id, "Respuesta registrada.")
                 self.db.commit()
                 return {"ok": True}
+        if self._intent(text) == "create_business":
+            self.port.send_message(
+                chat_id,
+                "Una cuenta de Telegram asociada a un cliente no puede registrar un negocio.",
+                self._customer_menu_markup(),
+            )
+            self.db.commit()
+            return {"ok": True}
         if self._intent(text) in {"menu", "help"}:
             self.port.send_message(
                 chat_id,
