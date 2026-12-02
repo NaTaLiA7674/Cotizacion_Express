@@ -41,13 +41,15 @@ Configura la URL HTTPS del túnel en las variables anteriores y reinicia el back
 
 ## Inicio de sesión y uso
 
-1. En Telegram, abre el bot y pulsa **Iniciar**.
-2. Cada empleado usa su propia cuenta de Telegram. El administrador crea cuentas de negocio desde **Usuarios**; cada administrador o vendedor abre la Mini App e inicia sesión con sus credenciales. El primer inicio vincula ese chat con su usuario interno.
-3. El vendedor usa `/nueva` o la Mini App para registrar clientes y crear cotizaciones. El administrador usa `/configurar` para la configuración del negocio y `/mis_cotizaciones` para consultar la actividad; no crea cotizaciones iniciales.
-4. Para vincular a un cliente, el vendedor abre su ficha en **Clientes**, genera el enlace de Telegram y se lo envía al cliente. El cliente debe abrirlo desde su propio Telegram y pulsar **Iniciar**. No se debe abrir ese enlace desde la cuenta del empleado.
-5. Desde una cotización emitida, el vendedor la envía por Telegram. El bot entrega el PDF al chat de Telegram vinculado al registro del cliente, no al chat del vendedor que pulsa **Enviar**. El cliente puede responder desde los botones del mensaje y consultar el documento en el portal público.
+1. En Telegram, abre el bot y pulsa **Iniciar**. El menú persistente muestra las acciones disponibles para la cuenta vinculada. También puedes escribir una solicitud breve en español; el bot reconoce intenciones conocidas sin enviar mensajes a un proveedor de IA externo.
+2. Cada empleado usa su propia cuenta de Telegram. Un administrador de plataforma aprovisiona el negocio y recibe una contraseña temporal aleatoria para el primer administrador. Esa contraseña se muestra una sola vez; el primer administrador debe cambiarla antes de usar la Mini App o el bot.
+3. El administrador del negocio crea las cuentas del personal en **Usuarios** y asigna sus roles. Un empleado abre la Mini App, inicia sesión con su propio correo y contraseña y vincula su Telegram autenticado. El rol proviene de la cuenta del backend; no se selecciona ni se puede elevar desde Telegram.
+4. El vendedor puede crear un borrador guiado desde el bot: elige cliente y productos, indica cantidades y confirma. Para emitirlo, editar detalles avanzados o hacer otras tareas visuales, abre el botón **Mini App**. El bot crea el borrador mediante el servicio de cotizaciones del backend.
+5. Si un administrador solicita gestionar usuarios, configurar el negocio, revisar reportes o el catálogo, el bot valida su rol y abre la sección correspondiente de la Mini App. Un vendedor no recibe esas acciones administrativas.
+6. Para vincular a un cliente, el vendedor abre su ficha en **Clientes**, genera el enlace de Telegram y se lo envía al cliente. El cliente debe abrirlo desde su propia cuenta de Telegram y pulsar **Iniciar**. El enlace es temporal y de un solo uso. Si el cliente solo inicia el bot sin ese enlace, no queda asociado a la ficha.
+7. Desde una cotización emitida, el vendedor la envía por Telegram. El bot entrega el PDF al chat vinculado a la ficha del cliente. El cliente puede aceptar, rechazar o solicitar un ajuste desde los botones del mensaje.
 
-Los reportes de métricas se consultan en la aplicación; actualmente no existe una acción para enviarlos por Telegram. Si una cotización llega a la cuenta del empleado, revisa el vínculo de Telegram del cliente: probablemente se vinculó al registro del cliente la misma cuenta del empleado.
+Las solicitudes en lenguaje natural solo seleccionan entre intenciones y flujos permitidos. El backend vuelve a comprobar rol, tenant y estado antes de cada operación; para formularios administrativos y cotizaciones avanzadas se conserva la Mini App. Si una solicitud no se reconoce, el bot ofrece el menú en vez de ejecutar una acción especulativa.
 
 La Mini App usa las mismas rutas y permisos del backend que la SPA. El backend sigue siendo responsable de autenticación, autorización, validación y persistencia.
 

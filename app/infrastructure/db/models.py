@@ -66,6 +66,7 @@ users = Table(
     Column("tenant_id", UUID, nullable=True, index=True),
     Column("email", TEXT, nullable=False),
     Column("password_hash", TEXT, nullable=False),
+    Column("must_change_password", NUMERIC, nullable=False, default=text("0"), server_default=text("0")),
     Column("full_name", TEXT, nullable=False),
     Column("role", TEXT, nullable=False),
     Column("state", TEXT, nullable=False, default="ACTIVE"),

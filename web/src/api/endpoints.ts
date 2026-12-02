@@ -173,6 +173,13 @@ export async function resetPassword(token: string, password: string, confirmPass
   await api<void>('/api/v1/auth/password/reset', { method: 'POST', body, public: true });
 }
 
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await api<void>('/api/v1/auth/password/change', {
+    method: 'POST',
+    body: { current_password: currentPassword, new_password: newPassword }
+  });
+}
+
 export async function listUsers(): Promise<Page<User>> {
   const page = adaptPage(await api<unknown>('/api/v1/users'), adaptUser);
   rememberUsers(page.items);
@@ -698,7 +705,9 @@ export interface PlatformTenantInput {
   adminEmail: string;
 }
 
-export async function createPlatformTenant(input: PlatformTenantInput): Promise<PlatformTenant> {
+export async function createPlatformTenant(
+  input: PlatformTenantInput
+): Promise<{ tenant: PlatformTenant; initialPassword?: string }> {
   const body = usesMockRoutes
     ? { name: input.name, slug: input.slug }
     : {
@@ -708,7 +717,14 @@ export async function createPlatformTenant(input: PlatformTenantInput): Promise<
       admin: { full_name: input.adminName, email: input.adminEmail }
     };
   const raw = await api<unknown>('/api/v1/platform/tenants', { method: 'POST', body });
-  return adaptPlatformTenant(raw, { id: '', name: input.name, slug: input.slug, status: 'ACTIVO', plan: '' });
+  const response = recordResponse(raw);
+  const initialPassword = typeof response.initial_password === 'string'
+    ? response.initial_password
+    : undefined;
+  return {
+    tenant: adaptPlatformTenant(raw, { id: '', name: input.name, slug: input.slug, status: 'ACTIVO', plan: '' }),
+    initialPassword
+  };
 }
 
 export async function changePlatformTenantState(tenant: PlatformTenant, status: PlatformTenant['status']): Promise<PlatformTenant> {

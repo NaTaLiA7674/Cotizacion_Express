@@ -54,6 +54,7 @@ class TenantService:
     def create_tenant(self, payload: Any) -> dict:
         tenant_id = TokenService.uuid4()
         admin_id = TokenService.uuid4()
+        initial_password = TokenService.opaque(12)
         now = utc_now()
         self.db.execute(
             models.tenants.insert().values(
@@ -87,7 +88,8 @@ class TenantService:
                 id=admin_id,
                 tenant_id=tenant_id,
                 email=payload.admin.email.lower(),
-                password_hash=self.hasher.hash("Cambiar1234!"),
+                password_hash=self.hasher.hash(initial_password),
+                must_change_password=1,
                 full_name=payload.admin.full_name,
                 role="BUSINESS_ADMIN",
                 state="ACTIVE",
@@ -96,7 +98,7 @@ class TenantService:
             )
         )
         self.db.commit()
-        return {"tenant_id": tenant_id, "admin_user_id": admin_id}
+        return {"tenant_id": tenant_id, "admin_user_id": admin_id, "password": initial_password}
 
     def set_state(self, tenant_id: str, active: bool, correlation_id: str) -> None:
         now = utc_now()
@@ -291,7 +293,13 @@ class TenantService:
             raise NotFoundError("Enlace inválido o vencido")
         now = utc_now()
         self.db.execute(
-            update(models.users).where(models.users.c.id == row["user_id"]).values(password_hash=self.hasher.hash(new_password), updated_at=now)
+            update(models.users)
+            .where(models.users.c.id == row["user_id"])
+            .values(
+                password_hash=self.hasher.hash(new_password),
+                must_change_password=0,
+                updated_at=now,
+            )
         )
         self.db.execute(
             update(models.password_reset_tokens)

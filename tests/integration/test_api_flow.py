@@ -118,6 +118,74 @@ def _create_seller_client(admin, admin_headers, email="vendedora@pruebas.test"):
     return seller_client, {"X-CSRF-Token": login.json()["csrf_token"]}, created.json()["id"]
 
 
+def test_tenant_admin_gets_one_time_password_and_must_change_it(db_session):
+    platform_user_id = str(uuid4())
+    db_session.execute(
+        models.users.insert().values(
+            id=platform_user_id,
+            tenant_id=None,
+            email="platform@pruebas.test",
+            password_hash=PasswordHasher().hash("PlatformPass123!"),
+            full_name="Platform Admin",
+            role="PLATFORM_ADMIN",
+            state="ACTIVE",
+        )
+    )
+    db_session.commit()
+    app = create_app(_settings())
+    app.dependency_overrides[get_db] = lambda: db_session
+    platform = TestClient(app)
+    login = platform.post(
+        "/api/v1/auth/login",
+        json={"email": "platform@pruebas.test", "password": "PlatformPass123!"},
+    )
+    assert login.status_code == 200
+    assert login.json()["must_change_password"] is False
+    headers = {"X-CSRF-Token": login.json()["csrf_token"], "Idempotency-Key": "tenant-create-once"}
+    body = {
+        "razon_social": "Negocio nuevo",
+        "nit": "900123456",
+        "email_contacto": "contacto@negocio.test",
+        "admin": {"full_name": "Admin Nuevo", "email": "admin@negocio.test"},
+    }
+
+    created = platform.post("/api/v1/platform/tenants", headers=headers, json=body)
+    assert created.status_code == 201, created.text
+    initial_password = created.json()["initial_password"]
+    assert initial_password
+    assert initial_password != "Cambiar1234!"
+    admin = db_session.execute(
+        models.users.select().where(models.users.c.id == created.json()["admin_user_id"])
+    ).mappings().one()
+    assert admin["must_change_password"] == 1
+    assert PasswordHasher().verify(admin["password_hash"], initial_password)
+
+    replay = platform.post("/api/v1/platform/tenants", headers=headers, json=body)
+    assert replay.status_code == 201
+    assert replay.json()["initial_password"] is None
+    cached = db_session.execute(
+        models.idempotency_records.select().where(models.idempotency_records.c.endpoint == "API-006")
+    ).mappings().one()
+    assert initial_password not in cached["response_json"]
+
+    admin_client = TestClient(app)
+    admin_login = admin_client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@negocio.test", "password": initial_password},
+    )
+    assert admin_login.status_code == 200
+    assert admin_login.json()["must_change_password"] is True
+    assert admin_client.get("/api/v1/tenant/settings").status_code == 403
+    changed = admin_client.post(
+        "/api/v1/auth/password/change",
+        headers={"X-CSRF-Token": admin_login.json()["csrf_token"]},
+        json={"current_password": initial_password, "new_password": "NewAdminPass123!"},
+    )
+    assert changed.status_code == 204
+    assert admin_client.get("/api/v1/auth/session").json()["must_change_password"] is False
+    assert admin_client.get("/api/v1/tenant/settings").status_code == 200
+
+
 def _seller_client(db_session):
     admin, admin_headers = _client(db_session)
     seller_client, seller_headers, _ = _create_seller_client(admin, admin_headers)

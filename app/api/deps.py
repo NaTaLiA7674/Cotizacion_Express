@@ -41,6 +41,12 @@ def get_internal_context(request: Request, db: Session = Depends(get_db)) -> Ten
         cookie = request.cookies.get("csrf")
         if not header or not cookie or not hmac.compare_digest(header, cookie):
             raise ForbiddenError("CSRF inválido")
+    if context.must_change_password and request.url.path not in {
+        "/api/v1/auth/password/change",
+        "/api/v1/auth/logout",
+        "/api/v1/telegram/miniapp/link",
+    }:
+        raise ForbiddenError("Debes cambiar tu contraseña antes de continuar", code="PASSWORD_CHANGE_REQUIRED")
     return context
 
 

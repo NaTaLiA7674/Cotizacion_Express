@@ -53,6 +53,7 @@ export interface Features {
 export interface Session {
   user: User;
   csrf_token: string;
+  must_change_password: boolean;
   features: Features;
   expires_at: string;
 }

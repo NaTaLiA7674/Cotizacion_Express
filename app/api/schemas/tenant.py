@@ -27,6 +27,7 @@ class TenantCreate(BaseModel):
 class TenantCreated(BaseModel):
     tenant_id: str
     admin_user_id: str
+    initial_password: str | None = None
 
 
 class TenantStateRequest(BaseModel):

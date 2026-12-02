@@ -7,6 +7,7 @@ class TenantContext:
     user_id: str
     role: str
     correlation_id: str
+    must_change_password: bool = False
 
     @property
     def is_admin(self) -> bool:

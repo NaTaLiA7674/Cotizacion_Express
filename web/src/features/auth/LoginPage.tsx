@@ -1,8 +1,8 @@
 import { zodResolver } from './resolver';
 import { z } from 'zod';
 import { useForm } from 'react-hook-form';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { forgotPassword, resetPassword } from '../../api/endpoints';
+import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { changePassword, forgotPassword, resetPassword } from '../../api/endpoints';
 import { Button } from '../../components/Button';
 import { Field } from '../../components/Field';
 import { useMutation } from '../../components/useMutation';
@@ -59,6 +59,43 @@ export function RecoverPage() {
   const [params] = useSearchParams();
   const token = params.get('token');
   return token ? <ResetPassword token={token} /> : <RecoverRequest />;
+}
+
+const changeSchema = z.object({
+  currentPassword: z.string().min(8, t('validation.password')),
+  password: z.string().min(8, t('validation.password')),
+  confirmPassword: z.string().min(1, t('validation.required'))
+}).refine((values) => values.password === values.confirmPassword, {
+  message: t('validation.match'),
+  path: ['confirmPassword']
+});
+type ChangeValues = z.infer<typeof changeSchema>;
+
+export function PasswordChangePage() {
+  const { session, refresh } = useSession();
+  const navigate = useNavigate();
+  const { register, handleSubmit, formState: { errors } } = useForm<ChangeValues>({
+    resolver: zodResolver(changeSchema)
+  });
+  const mutation = useMutation(async (values: ChangeValues) => {
+    await changePassword(values.currentPassword, values.password);
+    await refresh();
+    navigate('/cotizaciones', { replace: true });
+  });
+
+  if (!session?.must_change_password) return <Navigate to="/cotizaciones" replace />;
+  return (
+    <div className="auth-page">
+      <form className="auth-card" onSubmit={handleSubmit((values) => void mutation.run(values))}>
+        <h1>{t('auth.changePassword.title')}</h1>
+        <p>{t('auth.changePassword.subtitle')}</p>
+        <Field labelKey="auth.changePassword.current" type="password" autoComplete="current-password" error={errors.currentPassword?.message} {...register('currentPassword')} />
+        <Field labelKey="auth.changePassword.new" type="password" autoComplete="new-password" error={errors.password?.message} {...register('password')} />
+        <Field labelKey="auth.changePassword.confirm" type="password" autoComplete="new-password" error={errors.confirmPassword?.message} {...register('confirmPassword')} />
+        <Button type="submit" loading={mutation.pending}>{t('auth.changePassword.submit')}</Button>
+      </form>
+    </div>
+  );
 }
 
 function RecoverRequest() {

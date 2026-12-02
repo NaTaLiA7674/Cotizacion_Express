@@ -14,6 +14,7 @@ export interface RawSession {
   full_name?: string;
   email?: string;
   csrf_token: string;
+  must_change_password?: boolean;
   features?: { telegram_enabled?: boolean };
   expires_at?: string;
 }
@@ -38,6 +39,7 @@ export function normalizeSession(raw: RawSession): Session {
       status: rawStatus === 'ACTIVE' || rawStatus === 'ACTIVO' ? 'ACTIVO' : 'INACTIVO'
     },
     csrf_token: String(raw.csrf_token ?? ''),
+    must_change_password: Boolean(raw.must_change_password),
     features: { telegram_enabled: Boolean(raw.features?.telegram_enabled) },
     expires_at: raw.expires_at ?? new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString()
   };

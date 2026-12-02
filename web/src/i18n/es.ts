@@ -76,6 +76,7 @@ export const es = {
   auth: {
     login: { title: 'Iniciar sesión', subtitle: 'Ingresa con tu cuenta corporativa', email: 'Correo electrónico', password: 'Contraseña', submit: 'Ingresar', submitting: 'Ingresando…', forgot: '¿Olvidaste tu contraseña?' },
     recover: { title: 'Recuperar contraseña', subtitle: 'Te enviaremos un enlace de un solo uso', email: 'Correo electrónico', submit: 'Enviar enlace', submitting: 'Enviando…', sent: 'Si el correo existe, recibirás un enlace válido por 30 minutos.', invalidToken: 'El enlace no es válido o ya fue usado.', newPassword: 'Nueva contraseña', confirmPassword: 'Confirmar contraseña', reset: 'Cambiar contraseña', done: 'Contraseña actualizada.' },
+    changePassword: { title: 'Crea tu contraseña', subtitle: 'Por seguridad, debes cambiar la contraseña temporal antes de continuar.', current: 'Contraseña temporal actual', new: 'Nueva contraseña', confirm: 'Confirmar nueva contraseña', submit: 'Guardar contraseña' },
     sessionExpired: 'Tu sesión expiró. Ingresa nuevamente para continuar.',
     denied: { title: 'Acceso restringido', text: 'No tienes permisos para ver esta sección.' },
     welcome: 'Bienvenido, {name}'
@@ -150,7 +151,10 @@ export const es = {
     plan: 'Plan',
     activated: 'Tenant activado',
     suspended: 'Tenant suspendido',
-    created: 'Tenant creado.'
+    created: 'Tenant creado.',
+    initialPasswordTitle: 'Acceso inicial del administrador',
+    initialPasswordHint: 'Comparte estas credenciales de forma segura. La contraseña temporal solo se muestra al crear el negocio.',
+    initialPasswordChange: 'El administrador deberá cambiar esta contraseña en su primer inicio de sesión.'
   },
   catalog: {
     title: 'Catálogo',

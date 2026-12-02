@@ -17,6 +17,7 @@ class LoginResponse(BaseModel):
     role: Literal["PLATFORM_ADMIN", "BUSINESS_ADMIN", "SELLER"]
     tenant_id: str | None
     csrf_token: str
+    must_change_password: bool
 
 
 class Features(BaseModel):
@@ -29,7 +30,15 @@ class SessionResponse(BaseModel):
     tenant_id: str | None
     full_name: str
     csrf_token: str
+    must_change_password: bool
     features: Features
+
+
+class PasswordChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=8)
+    new_password: str = Field(min_length=8)
 
 
 class ForgotRequest(BaseModel):

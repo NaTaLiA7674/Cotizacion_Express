@@ -66,6 +66,33 @@ paths:
         required: true
         schema: &id002
           type: string
+  /api/v1/auth/password/change:
+    post:
+      tags:
+      - auth
+      summary: Change Password
+      operationId: API-056
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChangeRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        description: Token CSRF igual a la cookie csrf
+        required: true
+        schema: *id002
   /api/v1/auth/password/forgot:
     post:
       tags:
@@ -2390,6 +2417,22 @@ components:
       - email
       - password
       title: LoginRequest
+    PasswordChangeRequest:
+      properties:
+        current_password:
+          type: string
+          minLength: 8
+          title: Current Password
+        new_password:
+          type: string
+          minLength: 8
+          title: New Password
+      additionalProperties: false
+      type: object
+      required:
+      - current_password
+      - new_password
+      title: PasswordChangeRequest
     LoginResponse:
       properties:
         user_id:
@@ -2410,12 +2453,16 @@ components:
         csrf_token:
           type: string
           title: Csrf Token
+        must_change_password:
+          type: boolean
+          title: Must Change Password
       type: object
       required:
       - user_id
       - role
       - tenant_id
       - csrf_token
+      - must_change_password
       title: LoginResponse
     Money:
       properties:
@@ -2996,6 +3043,9 @@ components:
         csrf_token:
           type: string
           title: Csrf Token
+        must_change_password:
+          type: boolean
+          title: Must Change Password
         features:
           $ref: '#/components/schemas/Features'
       type: object
@@ -3005,6 +3055,7 @@ components:
       - tenant_id
       - full_name
       - csrf_token
+      - must_change_password
       - features
       title: SessionResponse
     ShareRequest:
@@ -3270,6 +3321,11 @@ components:
         admin_user_id:
           type: string
           title: Admin User Id
+        initial_password:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Initial Password
       type: object
       required:
       - tenant_id
