@@ -128,19 +128,19 @@ export function CatalogPage() {
       </div>
       {tab === 'categories' ? (
         <>
-          <section className="card">
+          <section className="card management-form">
             <h2>{t('catalog.newCategory')}</h2>
             <div className="row">
               <Field labelKey="catalog.name" value={categoryName} onChange={(event) => setCategoryName(event.target.value)} />
               <Button onClick={() => void createCategoryAction.run()} loading={createCategoryAction.pending}>{t('common.create')}</Button>
             </div>
           </section>
-          <section className="card"><DataTable columns={categoryColumns} rows={categories} rowKey={(category) => category.id} /></section>
+          <section className="card management-table"><DataTable columns={categoryColumns} rows={categories} rowKey={(category) => category.id} /></section>
         </>
       ) : null}
       {tab === 'items' ? (
         <>
-          <section className="card">
+          <section className="card management-form">
             <h2>{t(editingItemId ? 'catalog.editItem' : 'catalog.newItem')}</h2>
             <div className="row">
               <Field labelKey="catalog.name" value={itemForm.name} onChange={(event) => setItemForm({ ...itemForm, name: event.target.value })} />
@@ -169,12 +169,12 @@ export function CatalogPage() {
               {editingItemId ? <Button variant="secondary" onClick={() => { setEditingItemId(null); setItemForm(emptyItemForm()); }}>{t('common.cancel')}</Button> : null}
             </div>
           </section>
-          <section className="card"><DataTable columns={itemColumns} rows={items} rowKey={(item) => item.id} /></section>
+          <section className="card management-table"><DataTable columns={itemColumns} rows={items} rowKey={(item) => item.id} /></section>
         </>
       ) : null}
       {tab === 'taxes' ? (
         <>
-          <section className="card">
+          <section className="card management-form">
             <h2>{t('catalog.newTax')}</h2>
             <div className="row">
               <Field labelKey="catalog.name" value={taxName} onChange={(event) => setTaxName(event.target.value)} />
@@ -182,7 +182,7 @@ export function CatalogPage() {
               <Button onClick={() => void createTaxAction.run()} loading={createTaxAction.pending}>{t('common.create')}</Button>
             </div>
           </section>
-          <section className="card"><DataTable columns={taxColumns} rows={taxes} rowKey={(tax) => tax.id} /></section>
+          <section className="card management-table"><DataTable columns={taxColumns} rows={taxes} rowKey={(tax) => tax.id} /></section>
         </>
       ) : null}
     </>

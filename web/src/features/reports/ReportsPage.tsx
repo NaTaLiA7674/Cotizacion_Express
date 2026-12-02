@@ -9,6 +9,7 @@ import { Field } from '../../components/Field';
 import { MoneyText } from '../../components/MoneyText';
 import { PageHeader } from '../../components/PageHeader';
 import { StatusBadge } from '../../components/StatusBadge';
+import { StatusChart } from './StatusChart';
 import { formatDate, formatPercent } from '../../i18n/format';
 import { t, type TranslationKey } from '../../i18n/es';
 
@@ -150,12 +151,13 @@ export function ReportsPage() {
           <section className="card">
             <h2>{t('reports.byStatus')}</h2>
             {metrics.by_status.length === 0 ? <p>{t('reports.noData')}</p> : null}
-            {metrics.by_status.map((row) => (
-              <div className="summary-row" key={row.status}>
-                <span>{t(`status.${row.status}` as TranslationKey)}</span>
-                <span>{row.count}</span>
-              </div>
-            ))}
+            {metrics.by_status.length > 0 ? (
+              <StatusChart items={metrics.by_status.map((row) => ({
+                status: row.status,
+                label: t(`status.${row.status}` as TranslationKey),
+                count: row.count
+              }))} />
+            ) : null}
           </section>
           <section className="card">
             <h2>{t('reports.quoteDetails')}</h2>

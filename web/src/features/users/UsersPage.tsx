@@ -65,7 +65,7 @@ export function UsersPage() {
     <>
       <PageHeader titleKey="users.title" subtitleKey="users.subtitle" />
       {token ? <div className="alert alert-info" role="status">{t('users.tokenCreated')}: {token}</div> : null}
-      <section className="card">
+      <section className="card management-form">
         <h2>{t('users.new')}</h2>
         <div className="row">
           <Field labelKey="users.name" value={name} onChange={(event) => setName(event.target.value)} />
@@ -80,7 +80,7 @@ export function UsersPage() {
           <Button onClick={() => void create.run()} loading={create.pending}>{t('common.create')}</Button>
         </div>
       </section>
-      <section className="card">
+      <section className="card management-table">
         <DataTable columns={columns} rows={users} rowKey={(user) => user.id} />
       </section>
     </>

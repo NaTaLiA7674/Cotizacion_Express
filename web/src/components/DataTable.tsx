@@ -21,7 +21,7 @@ export function DataTable<T>({ columns, rows, rowKey }: { columns: Array<Column<
             <tr><td className="empty" colSpan={columns.length}>{t('common.empty')}</td></tr>
           ) : rows.map((row, rowIndex) => (
             <tr key={rowKey(row)}>
-              {columns.map((column) => <td key={column.key}>{column.cell(row, rowIndex)}</td>)}
+              {columns.map((column) => <td key={column.key} data-label={t(column.headerKey)}>{column.cell(row, rowIndex)}</td>)}
             </tr>
           ))}
         </tbody>

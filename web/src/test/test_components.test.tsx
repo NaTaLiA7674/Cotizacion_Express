@@ -29,4 +29,9 @@ describe('componentes base', () => {
     render(<DataTable columns={columns} rows={[]} rowKey={(row) => row.id} />);
     expect(screen.getByText(t('common.empty'))).toBeInTheDocument();
   });
+
+  it('incluye la etiqueta de columna para presentar filas en móvil', () => {
+    render(<DataTable columns={columns} rows={[{ id: '1', name: 'Cliente' }]} rowKey={(row) => row.id} />);
+    expect(screen.getByRole('cell', { name: 'Cliente' })).toHaveAttribute('data-label', t('customers.name'));
+  });
 });
