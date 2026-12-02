@@ -3,7 +3,7 @@ info:
   title: Cotización Express API
   version: 1.0.0
 servers:
-- url: https://ladybug-strife-skillet.ngrok-free.dev
+- url: http://127.0.0.1:8000
 paths:
   /health:
     get:
@@ -87,12 +87,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      parameters:
-      - name: X-CSRF-Token
-        in: header
-        description: Token CSRF igual a la cookie csrf
-        required: true
-        schema: *id002
+      parameters: []
   /api/v1/auth/password/forgot:
     post:
       tags:
@@ -2417,22 +2412,6 @@ components:
       - email
       - password
       title: LoginRequest
-    PasswordChangeRequest:
-      properties:
-        current_password:
-          type: string
-          minLength: 8
-          title: Current Password
-        new_password:
-          type: string
-          minLength: 8
-          title: New Password
-      additionalProperties: false
-      type: object
-      required:
-      - current_password
-      - new_password
-      title: PasswordChangeRequest
     LoginResponse:
       properties:
         user_id:
@@ -2531,6 +2510,22 @@ components:
       required:
       - items
       title: Page[QuoteVersionView]
+    PasswordChangeRequest:
+      properties:
+        current_password:
+          type: string
+          minLength: 8
+          title: Current Password
+        new_password:
+          type: string
+          minLength: 8
+          title: New Password
+      additionalProperties: false
+      type: object
+      required:
+      - current_password
+      - new_password
+      title: PasswordChangeRequest
     PublicLinkRequest:
       properties:
         reason:
