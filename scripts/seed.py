@@ -97,11 +97,14 @@ def ensure_catalog(db, context: TenantContext) -> tuple[str, str]:
     category_id = stable("category", context.tenant_id)
     tax_id = stable("tax", context.tenant_id)
     item_id = stable("item", context.tenant_id)
-    if not db.execute(
+    existing_category_id = db.execute(
         select(models.categories.c.id).where(
             models.categories.c.tenant_id == context.tenant_id, models.categories.c.name == "Servicios"
         )
-    ).scalar_one_or_none():
+    ).scalar_one_or_none()
+    if existing_category_id:
+        category_id = existing_category_id
+    else:
         created = catalog.create_category(context, SimpleNamespace(name="Servicios", position=1))
         category_id = created["id"]
     if not db.execute(
@@ -124,6 +127,7 @@ def ensure_catalog(db, context: TenantContext) -> tuple[str, str]:
                 category_id=category_id,
                 sku="SERV-001",
                 name="Servicio profesional",
+                description="Servicio de demostración",
                 reference="DEMO",
                 unit="unidad",
                 unit_price="100000.00",
@@ -149,6 +153,7 @@ def ensure_customer(db, context: TenantContext, slug: str) -> str:
         context,
         SimpleNamespace(
             nombre=f"Cliente Demo {slug.title()}",
+            customer_type="PERSONA",
             nit=nit,
             email=f"cliente@{slug}.test",
             telefono="+57000000000",
@@ -213,9 +218,15 @@ def main() -> None:
                 role="BUSINESS_ADMIN",
                 correlation_id="seed",
             )
+            seller_context = TenantContext(
+                tenant_id=tenant_id,
+                user_id=seller_id,
+                role="SELLER",
+                correlation_id="seed",
+            )
             ensure_catalog(db, context)
-            customer_id = ensure_customer(db, context, config["slug"])
-            ensure_quote(db, context, customer_id, seller_id)
+            customer_id = ensure_customer(db, seller_context, config["slug"])
+            ensure_quote(db, seller_context, customer_id, seller_id)
             created["tenants"] += 1
             created["quotes"] += 1
         db.commit()
