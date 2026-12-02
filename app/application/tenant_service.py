@@ -1,11 +1,13 @@
 import base64
 import binascii
 import json
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from typing import Any
 
 from PIL import Image
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.application.audit_service import AuditService
@@ -51,20 +53,32 @@ class TenantService:
         self.settings = settings
         self.hasher = PasswordHasher()
 
-    def create_tenant(self, payload: Any) -> dict:
+    def _insert_tenant_and_admin(
+        self,
+        *,
+        razon_social: str,
+        nit: str,
+        email_contacto: str,
+        telefono_contacto: str | None,
+        direccion: str | None,
+        contacto_nombre: str | None,
+        admin_email: str,
+        admin_full_name: str,
+        initial_password: str,
+        must_change_password: bool = True,
+    ) -> dict:
         tenant_id = TokenService.uuid4()
         admin_id = TokenService.uuid4()
-        initial_password = TokenService.opaque(12)
         now = utc_now()
         self.db.execute(
             models.tenants.insert().values(
                 id=tenant_id,
-                razon_social=payload.razon_social,
-                nit=payload.nit,
-                email_contacto=payload.email_contacto,
-                telefono_contacto=payload.telefono_contacto,
-                direccion=payload.direccion,
-                contacto_nombre=payload.contacto_nombre,
+                razon_social=razon_social,
+                nit=nit,
+                email_contacto=email_contacto,
+                telefono_contacto=telefono_contacto,
+                direccion=direccion,
+                contacto_nombre=contacto_nombre,
                 activo=1,
                 created_at=now,
                 updated_at=now,
@@ -87,18 +101,134 @@ class TenantService:
             models.users.insert().values(
                 id=admin_id,
                 tenant_id=tenant_id,
-                email=payload.admin.email.lower(),
+                email=admin_email.lower(),
                 password_hash=self.hasher.hash(initial_password),
-                must_change_password=1,
-                full_name=payload.admin.full_name,
+                must_change_password=int(must_change_password),
+                full_name=admin_full_name,
                 role="BUSINESS_ADMIN",
                 state="ACTIVE",
                 created_at=now,
                 updated_at=now,
             )
         )
-        self.db.commit()
         return {"tenant_id": tenant_id, "admin_user_id": admin_id, "password": initial_password}
+
+    def create_tenant(self, payload: Any) -> dict:
+        result = self._insert_tenant_and_admin(
+            razon_social=payload.razon_social,
+            nit=payload.nit,
+            email_contacto=payload.email_contacto,
+            telefono_contacto=payload.telefono_contacto,
+            direccion=payload.direccion,
+            contacto_nombre=payload.contacto_nombre,
+            admin_email=payload.admin.email,
+            admin_full_name=payload.admin.full_name,
+            initial_password=TokenService.opaque(12),
+        )
+        self.db.commit()
+        return result
+
+    def create_telegram_tenant(
+        self,
+        *,
+        chat_id: str,
+        razon_social: str,
+        nit: str,
+        email_contacto: str,
+        telefono_contacto: str | None,
+        direccion: str | None,
+        contacto_nombre: str,
+        admin_email: str,
+        admin_full_name: str,
+    ) -> dict:
+        linked_user = self.db.execute(
+            select(models.telegram_user_links.c.user_id).where(
+                models.telegram_user_links.c.chat_id == chat_id
+            )
+        ).first()
+        linked_customer = self.db.execute(
+            select(models.telegram_customer_links.c.customer_id).where(
+                models.telegram_customer_links.c.chat_id == chat_id
+            )
+        ).first()
+        if linked_user or linked_customer:
+            raise ForbiddenError("Esta cuenta de Telegram ya está asociada a un usuario o cliente")
+
+        normalized_email = admin_email.strip().lower()
+        if self.db.execute(
+            select(models.tenants.c.id).where(models.tenants.c.nit == nit)
+        ).scalar_one_or_none():
+            raise ConflictError("La identificación del negocio ya está registrada")
+        if self.db.execute(
+            select(models.users.c.id).where(models.users.c.email == normalized_email)
+        ).scalar_one_or_none():
+            raise ConflictError("El correo del administrador ya está registrado")
+
+        initial_password = TokenService.opaque(12)
+        try:
+            result = self._insert_tenant_and_admin(
+                razon_social=razon_social,
+                nit=nit,
+                email_contacto=email_contacto,
+                telefono_contacto=telefono_contacto,
+                direccion=direccion,
+                contacto_nombre=contacto_nombre,
+                admin_email=normalized_email,
+                admin_full_name=admin_full_name,
+                initial_password=initial_password,
+                must_change_password=False,
+            )
+            now = utc_now()
+            self.db.execute(
+                models.telegram_user_links.insert().values(
+                    tenant_id=result["tenant_id"],
+                    user_id=result["admin_user_id"],
+                    chat_id=chat_id,
+                    status="LINKED",
+                    linked_at=now,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            reset_token = TokenService.opaque(24)
+            reset_expires = (
+                datetime.now(timezone.utc) + timedelta(minutes=30)
+            ).isoformat().replace("+00:00", "Z")
+            self.db.execute(
+                models.password_reset_tokens.insert().values(
+                    id=TokenService.uuid4(),
+                    user_id=result["admin_user_id"],
+                    token_hash=TokenService.sha256(reset_token),
+                    expires_at=reset_expires,
+                    used_at=None,
+                    issued_by=None,
+                    created_at=now,
+                )
+            )
+            context = TenantContext(
+                result["tenant_id"],
+                result["admin_user_id"],
+                "BUSINESS_ADMIN",
+                "telegram-business-registration",
+            )
+            AuditService(AuditRepository(self.db), context.correlation_id).record(
+                context,
+                "TENANT_CREATED",
+                "tenant",
+                result["tenant_id"],
+                after={"razon_social": razon_social, "nit": nit, "admin_email": normalized_email},
+            )
+            self.db.commit()
+        except IntegrityError as error:
+            self.db.rollback()
+            raise ConflictError(
+                "No fue posible registrar el negocio: el correo, la identificación o la cuenta de Telegram ya están en uso"
+            ) from error
+        result.pop("password")
+        result["password_setup_url"] = (
+            f"{self.settings.public_base_url.rstrip('/')}/recuperar?token={reset_token}"
+        )
+        return result
 
     def set_state(self, tenant_id: str, active: bool, correlation_id: str) -> None:
         now = utc_now()
