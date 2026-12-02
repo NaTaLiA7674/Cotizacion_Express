@@ -103,6 +103,12 @@ a { color: inherit; }
 .step.current { background: #172033; color: #fff; }
 .summary-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #eef0f5; }
 .actions-cell { display: flex; gap: 6px; flex-wrap: wrap; }
+.report-chart { display: grid; gap: 4px; }
+.report-chart-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(80px, 2fr) auto; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid #eef0f5; }
+.report-chart-label { overflow-wrap: anywhere; }
+.report-chart-track { height: 12px; overflow: hidden; border-radius: 999px; background: #eef2ff; }
+.report-chart-bar { display: block; height: 100%; border-radius: inherit; background: #3559c7; transition: width .2s ease; }
+.report-chart-value { min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 700px) {
   .shell { display: block; min-height: 100dvh; }
@@ -116,6 +122,42 @@ a { color: inherit; }
   .page-header h1 { font-size: 21px; }
   .card { padding: 14px; }
   .field { min-width: 0; }
+  .management-form .row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+  .management-form .row > .btn { width: 100%; }
+  .management-table .table-wrap { overflow: visible; }
+  .management-table .table,
+  .management-table .table tbody { display: block; width: 100%; }
+  .management-table .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .management-table .table tbody { display: grid; gap: 12px; }
+  .management-table .table tbody tr {
+    display: block;
+    overflow: hidden;
+    border: 1px solid #e2e6ef;
+    border-radius: 10px;
+    background: #fff;
+  }
+  .management-table .table tbody td {
+    display: grid;
+    grid-template-columns: minmax(6.5rem, .7fr) minmax(0, 1fr);
+    gap: 12px;
+    padding: 10px 12px;
+    overflow-wrap: anywhere;
+  }
+  .management-table .table tbody td::before { content: attr(data-label); color: #667085; font-weight: 600; }
+  .management-table .table tbody td.empty { display: block; text-align: center; }
+  .management-table .table tbody td.empty::before { content: none; }
+  .management-table .actions-cell { flex-direction: column; align-items: stretch; }
+  .management-table .actions-cell .btn { width: 100%; min-height: 40px; }
   .quote-catalog-picker { grid-template-columns: minmax(0, 1fr); }
   .quote-catalog-picker > .btn { width: 100%; }
   .quote-entry-grid { grid-template-columns: minmax(0, 1fr); }
