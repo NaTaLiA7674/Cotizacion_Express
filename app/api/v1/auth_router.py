@@ -7,6 +7,7 @@ from app.api.schemas.auth import (
     ForgotRequest,
     LoginRequest,
     LoginResponse,
+    PasswordChangeRequest,
     ResetRequest,
     SessionResponse,
 )
@@ -35,6 +36,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         role=result.role,
         tenant_id=result.tenant_id,
         csrf_token=result.csrf_token,
+        must_change_password=result.must_change_password,
     ).model_dump()
     response = JSONResponse(body)
     mini_app_enabled = bool(
@@ -71,6 +73,21 @@ def logout(
     return response
 
 
+@router.post("/password/change", operation_id="API-056", status_code=204)
+def change_password(
+    payload: PasswordChangeRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    context=Depends(get_internal_context),
+) -> Response:
+    AuthService(db, get_app_settings(request)).change_password(
+        context,
+        payload.current_password,
+        payload.new_password,
+    )
+    return Response(status_code=204)
+
+
 @router.post("/password/forgot", operation_id="API-003", status_code=202)
 def forgot(payload: ForgotRequest) -> Response:
     return Response(status_code=202)
@@ -104,5 +121,6 @@ def session(
         tenant_id=context.tenant_id if context.role != "PLATFORM_ADMIN" else None,
         full_name=user["full_name"] if user else "",
         csrf_token=request.cookies.get("csrf", ""),
+        must_change_password=bool(user["must_change_password"]) if user else False,
         features={"telegram_enabled": settings.telegram_enabled},
     )

@@ -66,6 +66,7 @@ users = Table(
     Column("tenant_id", UUID, nullable=True, index=True),
     Column("email", TEXT, nullable=False),
     Column("password_hash", TEXT, nullable=False),
+    Column("must_change_password", NUMERIC, nullable=False, default=text("0"), server_default=text("0")),
     Column("full_name", TEXT, nullable=False),
     Column("role", TEXT, nullable=False),
     Column("state", TEXT, nullable=False, default="ACTIVE"),
@@ -142,6 +143,7 @@ tenant_settings = Table(
     Column("conversion_enabled", NUMERIC, nullable=False, default=text("1")),
     Column("pricing_rules_json", Text, nullable=False, default="{}"),
     Column("pricing_rules_version", String(20), nullable=False, default="v1"),
+    Column("discount_presets_json", Text, nullable=False, default="[]"),
     ForeignKeyConstraint(["tenant_id"], ["tenants.id"]),
 )
 
@@ -151,6 +153,7 @@ customers = Table(
     Column("id", UUID, primary_key=True),
     *audit_columns(),
     Column("nombre", TEXT, nullable=False),
+    Column("customer_type", TEXT, nullable=False, default="PERSONA"),
     Column("nit", TEXT, nullable=True),
     Column("identification_normalized", TEXT, nullable=True),
     Column("email", TEXT, nullable=True),
@@ -196,6 +199,7 @@ catalog_items = Table(
     Column("category_id", UUID, nullable=True),
     Column("sku", TEXT, nullable=False),
     Column("name", TEXT, nullable=False),
+    Column("description", Text, nullable=False, default=""),
     Column("reference", TEXT, nullable=True),
     Column("unit", TEXT, nullable=False, default="unidad"),
     Column("unit_price_cents", NUMERIC, nullable=False, default=text("0")),

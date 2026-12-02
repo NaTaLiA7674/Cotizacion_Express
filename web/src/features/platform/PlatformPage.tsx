@@ -12,6 +12,7 @@ import { t } from '../../i18n/es';
 
 export function PlatformPage() {
   const [tenants, setTenants] = useState<PlatformTenant[]>([]);
+  const [initialAdminPassword, setInitialAdminPassword] = useState<{ email: string; password: string } | null>(null);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [nit, setNit] = useState('');
@@ -25,8 +26,14 @@ export function PlatformPage() {
   }, []);
 
   const create = useMutation(async () => {
-    const tenant = await createPlatformTenant({ name, slug, nit, email, adminName, adminEmail });
-    setTenants((current) => [...current, tenant]);
+    const adminEmailForTenant = adminEmail;
+    const created = await createPlatformTenant({ name, slug, nit, email, adminName, adminEmail });
+    setTenants((current) => [...current, created.tenant]);
+    setInitialAdminPassword(
+      created.initialPassword
+        ? { email: adminEmailForTenant, password: created.initialPassword }
+        : null
+    );
     setName('');
     setSlug('');
     setNit('');
@@ -63,6 +70,16 @@ export function PlatformPage() {
     <>
       <PageHeader titleKey="platform.title" subtitleKey="platform.subtitle" />
       {!platformListAvailable ? <div className="alert" role="alert">{t('platform.listUnavailable')}</div> : null}
+      {initialAdminPassword ? (
+        <section className="card" role="status">
+          <h2>{t('platform.initialPasswordTitle')}</h2>
+          <p>{t('platform.initialPasswordHint')}</p>
+          <p><strong>{initialAdminPassword.email}</strong></p>
+          <p><code>{initialAdminPassword.password}</code></p>
+          <p>{t('platform.initialPasswordChange')}</p>
+          <Button variant="secondary" onClick={() => setInitialAdminPassword(null)}>{t('common.close')}</Button>
+        </section>
+      ) : null}
       <section className="card">
         <h2>{t('platform.newTenant')}</h2>
         <div className="grid">

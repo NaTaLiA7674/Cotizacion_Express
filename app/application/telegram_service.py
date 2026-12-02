@@ -3,7 +3,10 @@
 import hashlib
 import hmac
 import json
+import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from urllib.parse import parse_qsl
 
 from sqlalchemy import and_, select, update
@@ -12,9 +15,11 @@ from sqlalchemy.orm import Session
 
 from app.application.audit_service import AuditService
 from app.application.public_quote_service import PublicQuoteService
+from app.application.quote_service import QuoteService
 from app.application.sharing_service import SharingService
 from app.application.tenant_context import TenantContext
 from app.domain.errors import ConflictError, ForbiddenError, NotFoundError, TelegramDisabled, TelegramNotLinked, UnauthorizedError
+from app.domain.money import Money
 from app.domain.ports import TelegramPort
 from app.domain.token import TokenService
 from app.infrastructure.db import models
@@ -24,6 +29,7 @@ from app.settings import Settings
 
 COMMANDS = [
     {"command": "start", "description": "Iniciar o vincular"},
+    {"command": "menu", "description": "Ver opciones disponibles"},
     {"command": "mis_cotizaciones", "description": "Ver mis cotizaciones"},
     {"command": "nueva", "description": "Crear cotización"},
     {"command": "ayuda", "description": "Ayuda"},
@@ -60,6 +66,375 @@ class TelegramService:
                 "text": "Abrir app",
                 "web_app": {"url": self.settings.telegram_mini_app_url},
             })
+
+    def _menu_markup(self, role: str) -> dict:
+        rows = [["❓ Ayuda"]]
+        if role == "SELLER":
+            rows.insert(0, ["📄 Ver cotizaciones", "➕ Crear cotización"])
+        if role == "BUSINESS_ADMIN":
+            rows.insert(0, ["📄 Ver cotizaciones"])
+            rows.extend(
+                [
+                    ["👥 Usuarios", "⚙ Configuración"],
+                    ["👤 Clientes"],
+                    ["📊 Reportes", "📚 Catálogo"],
+                ]
+            )
+        elif role == "SELLER":
+            rows.append(["👤 Clientes"])
+        app_button = {"text": "📱 Abrir Mini App"}
+        if self.settings.telegram_mini_app_url:
+            app_button["web_app"] = {"url": self.settings.telegram_mini_app_url}
+        rows.append([app_button])
+        return {
+            "keyboard": rows,
+            "resize_keyboard": True,
+            "is_persistent": True,
+            "input_field_placeholder": "Escribe lo que necesitas…",
+        }
+
+    def _customer_menu_markup(self) -> dict:
+        return {
+            "keyboard": [["❓ Ayuda"]],
+            "resize_keyboard": True,
+            "is_persistent": True,
+            "input_field_placeholder": "Elige una opción…",
+        }
+
+    def _send_internal_menu(self, chat_id: str, context: TenantContext, text: str) -> None:
+        if context.must_change_password:
+            self.port.send_message(
+                chat_id,
+                "Debes cambiar tu contraseña temporal en la Mini App antes de usar el bot.",
+                self._mini_app_markup("Cambiar contraseña", "cambiar-clave"),
+            )
+            return
+        self.port.send_message(chat_id, text, self._menu_markup(context.role))
+
+    def _normalize_intent_text(self, text: str) -> str:
+        normalized = unicodedata.normalize("NFD", text.lower().strip().lstrip("/"))
+        normalized = "".join(char for char in normalized if unicodedata.category(char) != "Mn")
+        return re.sub(r"[^a-z0-9]+", " ", normalized).strip()
+
+    def _intent(self, text: str) -> str | None:
+        normalized = self._normalize_intent_text(text)
+        if normalized.startswith(("no ", "nunca ")):
+            return None
+        if normalized in {"menu", "inicio", "ayuda", "help", "start"}:
+            return "menu" if normalized in {"menu", "inicio", "start"} else "help"
+        if normalized in {"mis cotizaciones", "ver cotizaciones"}:
+            return "quotes"
+        if normalized in {"nueva", "crear cotizacion", "nueva cotizacion"}:
+            return "new_quote"
+        words = set(normalized.split())
+        quote_action = {"crear", "nueva", "hacer", "generar", "elaborar", "registrar"}
+        view_action = {"ver", "mostrar", "listar", "consultar", "revisar"}
+        if "cotizacion" in words or "cotizaciones" in words:
+            if words & quote_action:
+                return "new_quote"
+            if words & view_action or words & {"mis", "estado", "estados"}:
+                return "quotes"
+        if "cotizar" in words:
+            return "new_quote"
+        if normalized in {"usuarios", "gestionar usuarios", "ver usuarios"}:
+            return "users"
+        if words & {"usuario", "usuarios", "empleado", "empleados"} and words & {
+            "crear", "nuevo", "nueva", "registrar", "agregar", "anadir", "alta",
+            "invitar", "gestionar", "gestion", "ver", "listar", "revisar",
+        }:
+            return "users"
+        if "cliente" in words or "clientes" in words:
+            return "customers"
+        if words & {"configurar", "configuracion", "negocio"}:
+            return "settings"
+        if words & {"reporte", "reportes"}:
+            return "reports"
+        if words & {"catalogo", "productos", "producto"}:
+            return "catalog"
+        if "app" in words or "aplicacion" in words:
+            return "app"
+        return None
+
+    def _open_app(self, chat_id: str, context: TenantContext, label: str, path: str) -> None:
+        if not self.settings.telegram_mini_app_url:
+            self._send_internal_menu(
+                chat_id,
+                context,
+                "La Mini App no está configurada. Puedes usar las opciones disponibles en este bot.",
+            )
+            return
+        self.port.send_message(
+            chat_id,
+            f"Continúa en la Mini App: {label}.",
+            self._mini_app_markup(label, path),
+        )
+
+    def _pending_quote_flow(self, chat_id: str):
+        return self.db.execute(
+            select(models.telegram_pending_inputs).where(
+                models.telegram_pending_inputs.c.chat_id == str(chat_id),
+                models.telegram_pending_inputs.c.flow == "QUOTE_CREATE",
+                models.telegram_pending_inputs.c.expires_at > utc_now(),
+            )
+        ).mappings().first()
+
+    def _save_quote_flow(self, chat_id: str, step: str, payload: dict) -> None:
+        now = datetime.now(timezone.utc)
+        expires = (now + timedelta(minutes=20)).isoformat().replace("+00:00", "Z")
+        existing = self.db.execute(
+            select(models.telegram_pending_inputs.c.chat_id).where(
+                models.telegram_pending_inputs.c.chat_id == str(chat_id)
+            )
+        ).scalar_one_or_none()
+        values = {
+            "delivery_id": None,
+            "action": "CREATE_QUOTE",
+            "flow": "QUOTE_CREATE",
+            "step": step,
+            "payload_json": json.dumps(payload, ensure_ascii=False),
+            "expires_at": expires,
+        }
+        if existing:
+            self.db.execute(
+                update(models.telegram_pending_inputs)
+                .where(models.telegram_pending_inputs.c.chat_id == str(chat_id))
+                .values(**values)
+            )
+        else:
+            self.db.execute(
+                models.telegram_pending_inputs.insert().values(chat_id=str(chat_id), **values)
+            )
+        self.db.commit()
+
+    def _clear_quote_flow(self, chat_id: str) -> None:
+        self.db.execute(
+            models.telegram_pending_inputs.delete().where(
+                models.telegram_pending_inputs.c.chat_id == str(chat_id),
+                models.telegram_pending_inputs.c.flow == "QUOTE_CREATE",
+            )
+        )
+        self.db.commit()
+
+    def _start_quote_flow(self, chat_id: str, context: TenantContext) -> dict:
+        if context.role != "SELLER":
+            self._send_internal_menu(chat_id, context, "Solo los vendedores pueden crear cotizaciones.")
+            return {"ok": True}
+        customers = self.db.execute(
+            select(models.customers.c.id, models.customers.c.nombre)
+            .where(
+                models.customers.c.tenant_id == context.tenant_id,
+                models.customers.c.deleted_at.is_(None),
+            )
+            .order_by(models.customers.c.nombre)
+            .limit(10)
+        ).mappings().all()
+        if not customers:
+            self._send_internal_menu(chat_id, context, "Primero registra un cliente en la Mini App.")
+            self._open_app(chat_id, context, "Clientes", "clientes")
+            return {"ok": True}
+        payload = {"customers": [dict(row) for row in customers], "items": []}
+        self._save_quote_flow(chat_id, "CUSTOMER", payload)
+        markup = {
+            "inline_keyboard": [
+                [{"text": row["nombre"][:60], "callback_data": f"q:c:{row['id']}"}]
+                for row in customers
+            ]
+        }
+        self.port.send_message(
+            chat_id,
+            "Vamos a crear un borrador de cotización. Elige el cliente:",
+            markup,
+        )
+        return {"ok": True}
+
+    def _show_quote_items(self, chat_id: str, context: TenantContext, payload: dict) -> dict:
+        catalog = self.db.execute(
+            select(models.catalog_items.c.id, models.catalog_items.c.name)
+            .where(
+                models.catalog_items.c.tenant_id == context.tenant_id,
+                models.catalog_items.c.active == 1,
+                models.catalog_items.c.deleted_at.is_(None),
+            )
+            .order_by(models.catalog_items.c.name)
+            .limit(10)
+        ).mappings().all()
+        if not catalog:
+            self._clear_quote_flow(chat_id)
+            self._send_internal_menu(chat_id, context, "No hay productos activos en el catálogo.")
+            return {"ok": True}
+        payload["catalog"] = [dict(row) for row in catalog]
+        self._save_quote_flow(chat_id, "ITEM", payload)
+        markup = {
+            "inline_keyboard": [
+                [{"text": row["name"][:60], "callback_data": f"q:i:{row['id']}"}]
+                for row in catalog
+            ]
+        }
+        self.port.send_message(chat_id, "Elige un producto o servicio:", markup)
+        return {"ok": True}
+
+    def _handle_quote_callback(self, callback: dict, chat_id: str, context: TenantContext | None) -> dict:
+        callback_id = callback.get("id")
+        if not context or context.role != "SELLER" or context.must_change_password:
+            self._answer(callback_id, "Acción no permitida")
+            return {"ok": True}
+        pending = self._pending_quote_flow(chat_id)
+        if not pending:
+            self._answer(callback_id, "La sesión del formulario venció")
+            self.port.send_message(chat_id, "Inicia de nuevo desde el menú.")
+            return {"ok": True}
+        payload = json.loads(pending["payload_json"] or "{}")
+        parts = str(callback.get("data", "")).split(":")
+        action = parts[1] if len(parts) > 1 else ""
+        if action == "cancel":
+            self._clear_quote_flow(chat_id)
+            self._send_internal_menu(chat_id, context, "Creación de cotización cancelada.")
+            self._answer(callback_id, "Cancelado")
+            return {"ok": True}
+        if action == "c" and len(parts) == 3 and pending["step"] == "CUSTOMER":
+            selected = next((row for row in payload.get("customers", []) if row["id"] == parts[2]), None)
+            if not selected:
+                self._answer(callback_id, "Cliente no válido")
+                return {"ok": True}
+            payload.update({"customer_id": selected["id"], "customer_name": selected["nombre"]})
+            self._answer(callback_id)
+            return self._show_quote_items(chat_id, context, payload)
+        if action == "i" and len(parts) == 3 and pending["step"] == "ITEM":
+            selected = next((row for row in payload.get("catalog", []) if row["id"] == parts[2]), None)
+            if not selected:
+                self._answer(callback_id, "Producto no válido")
+                return {"ok": True}
+            payload["selected_item"] = selected
+            self._save_quote_flow(chat_id, "QUANTITY", payload)
+            self.port.send_message(
+                chat_id,
+                f"¿Cuántas unidades de {selected['name']} necesitas? Envía un número entero entre 1 y 10000.",
+                {"force_reply": True},
+            )
+            self._answer(callback_id)
+            return {"ok": True}
+        if action == "add" and pending["step"] == "CONFIRM":
+            self._answer(callback_id)
+            return self._show_quote_items(chat_id, context, payload)
+        if action == "confirm" and pending["step"] == "CONFIRM" and payload.get("items"):
+            return self._finish_quote_flow(chat_id, context, payload, callback_id)
+        self._answer(callback_id, "Acción no válida")
+        return {"ok": True}
+
+    def _handle_quote_quantity(self, chat_id: str, context: TenantContext, text: str) -> dict:
+        if text.strip().lower() in {"cancelar", "cancel", "/cancelar"}:
+            self._clear_quote_flow(chat_id)
+            self._send_internal_menu(chat_id, context, "Creación de cotización cancelada.")
+            return {"ok": True}
+        pending = self._pending_quote_flow(chat_id)
+        if not pending:
+            return {"ok": True}
+        if not re.fullmatch(r"\d{1,5}", text.strip()) or not 1 <= int(text.strip()) <= 10000:
+            self.port.send_message(chat_id, "Envía un número entero entre 1 y 10000, o escribe «cancelar».")
+            return {"ok": True}
+        payload = json.loads(pending["payload_json"] or "{}")
+        item = payload.get("selected_item")
+        if not item:
+            self._clear_quote_flow(chat_id)
+            self._send_internal_menu(chat_id, context, "El formulario venció. Intenta de nuevo.")
+            return {"ok": True}
+        payload.setdefault("items", []).append(
+            {"catalog_item_id": item["id"], "name": item["name"], "quantity": int(text.strip())}
+        )
+        payload.pop("selected_item", None)
+        self._save_quote_flow(chat_id, "CONFIRM", payload)
+        lines = [f"• {row['name']} × {row['quantity']}" for row in payload["items"]]
+        markup = {
+            "inline_keyboard": [
+                [
+                    {"text": "Agregar producto", "callback_data": "q:add"},
+                    {"text": "Crear borrador", "callback_data": "q:confirm"},
+                ],
+                [{"text": "Cancelar", "callback_data": "q:cancel"}],
+            ]
+        }
+        self.port.send_message(
+            chat_id,
+            f"Cliente: {payload['customer_name']}\n" + "\n".join(lines) + "\n¿Deseas agregar otro producto o crear el borrador?",
+            markup,
+        )
+        return {"ok": True}
+
+    def _finish_quote_flow(
+        self,
+        chat_id: str,
+        context: TenantContext,
+        payload: dict,
+        callback_id: str | None,
+    ) -> dict:
+        customer = self.db.execute(
+            select(models.customers.c.id).where(
+                models.customers.c.id == payload.get("customer_id"),
+                models.customers.c.tenant_id == context.tenant_id,
+                models.customers.c.deleted_at.is_(None),
+            )
+        ).scalar_one_or_none()
+        catalog_rows = self.db.execute(
+            select(models.catalog_items)
+            .where(
+                models.catalog_items.c.tenant_id == context.tenant_id,
+                models.catalog_items.c.active == 1,
+                models.catalog_items.c.deleted_at.is_(None),
+                models.catalog_items.c.id.in_(
+                    [row["catalog_item_id"] for row in payload.get("items", [])]
+                ),
+            )
+        ).mappings().all()
+        catalog_by_id = {row["id"]: row for row in catalog_rows}
+        if not customer or any(row["catalog_item_id"] not in catalog_by_id for row in payload["items"]):
+            self._clear_quote_flow(chat_id)
+            self._answer(callback_id, "Los datos cambiaron")
+            self._send_internal_menu(chat_id, context, "El cliente o un producto ya no está disponible. Inicia de nuevo.")
+            return {"ok": True}
+        currency = self.db.execute(
+            select(models.tenant_settings.c.currency).where(
+                models.tenant_settings.c.tenant_id == context.tenant_id
+            )
+        ).scalar_one()
+        lines = []
+        for selected in payload["items"]:
+            item = catalog_by_id[selected["catalog_item_id"]]
+            lines.append(
+                SimpleNamespace(
+                    catalog_item_id=item["id"],
+                    description=item["name"],
+                    unit=item["unit"],
+                    quantity=selected["quantity"],
+                    unit_price=SimpleNamespace(
+                        amount=Money.from_cents(int(item["unit_price_cents"])).to_string(),
+                        currency=currency,
+                    ),
+                    line_discount=None,
+                    tax_rate=None,
+                )
+            )
+        quote = QuoteService(self.db, self.settings).create(
+            context,
+            SimpleNamespace(
+                customer_id=payload["customer_id"],
+                seller_id=context.user_id,
+                lines=lines,
+                additional_charges=[],
+                global_discount=None,
+                conditions="",
+                notes="",
+                valid_until=None,
+            ),
+        )
+        self._clear_quote_flow(chat_id)
+        total = quote["totals"]["total"]
+        self.port.send_message(
+            chat_id,
+            f"Borrador creado para {payload['customer_name']}. Total: {total['amount']} {total['currency']}.",
+            self._mini_app_markup("Abrir cotización", f"cotizaciones/{quote['id']}"),
+        )
+        self._answer(callback_id, "Borrador creado")
+        return {"ok": True}
 
     def link_internal_user(self, context: TenantContext, init_data: str) -> dict:
         self._ensure_enabled()
@@ -152,7 +527,13 @@ class TelegramService:
         user = self.db.execute(select(models.users).where(models.users.c.id == link["user_id"])).mappings().first()
         if not user:
             raise NotFoundError("Usuario no encontrado")
-        return TenantContext(tenant_id=link["tenant_id"], user_id=user["id"], role=user["role"], correlation_id=correlation_id)
+        return TenantContext(
+            tenant_id=link["tenant_id"],
+            user_id=user["id"],
+            role=user["role"],
+            correlation_id=correlation_id,
+            must_change_password=bool(user["must_change_password"]),
+        )
 
     def create_user_link_code(self, context: TenantContext, user_id: str) -> dict:
         self._ensure_enabled()
@@ -249,7 +630,12 @@ class TelegramService:
                 pass
 
     def _neutral(self, chat_id: str) -> dict:
-        self.port.send_message(chat_id, "No pude identificar tu cuenta. Usa /start con un enlace de vinculación o solicita ayuda al administrador.")
+        self.port.send_message(
+            chat_id,
+            "Si eres empleado, abre la Mini App e inicia sesión con tu correo y contraseña. "
+            "Si eres cliente, solicita al vendedor tu enlace personal de Telegram.",
+            self._mini_app_markup("Abrir Mini App"),
+        )
         return {"ok": True}
 
     def _is_duplicate_callback(self, callback_id: str) -> bool:
@@ -281,27 +667,7 @@ class TelegramService:
                 if arg.startswith("ulink_"):
                     return self._handle_user_link(chat_id, arg.removeprefix("ulink_"), message)
                 return self._handle_customer_link(chat_id, arg, message)
-            self.port.send_message(
-                chat_id,
-                "Bienvenido a Cotización Express. Usa /ayuda para ver comandos."
-                if self.settings.telegram_mini_app_url
-                else "Bot conectado. Configura TELEGRAM_MINI_APP_URL con el origen HTTPS de la Mini App para abrir la aplicación.",
-                self._mini_app_markup("Abrir Cotización Express"),
-            )
-            return {"ok": True}
-
-        if text == "/ayuda":
-            self.port.send_message(
-                chat_id,
-                "Comandos: /start /mis_cotizaciones /nueva /ayuda /configurar /vincular. "
-                (
-                    "Abre la aplicación completa desde el botón de abajo o el menú del bot."
-                    if self.settings.telegram_mini_app_url
-                    else "La Mini App requiere configurar TELEGRAM_MINI_APP_URL."
-                ),
-                self._mini_app_markup("Abrir aplicación"),
-            )
-            return {"ok": True}
+            text = "/menu"
 
         if text.startswith("/vincular"):
             code = text.split(" ", 1)[1].strip() if " " in text else ""
@@ -312,11 +678,25 @@ class TelegramService:
 
         internal = self._internal_link(chat_id)
         customer = self._customer_link(chat_id)
-        if not internal and not customer and not callback:
-            return self._neutral(chat_id)
-
         if callback:
+            if str(callback.get("data", "")).startswith("q:"):
+                return self._handle_quote_callback(
+                    callback,
+                    chat_id,
+                    self._context_for_internal(internal) if internal else None,
+                )
             return self._handle_callback(callback, chat_id, internal, customer)
+        pending_response = self.db.execute(
+            select(models.telegram_pending_inputs).where(
+                models.telegram_pending_inputs.c.chat_id == chat_id,
+                models.telegram_pending_inputs.c.flow == "RESPONSE",
+                models.telegram_pending_inputs.c.expires_at > utc_now(),
+            )
+        ).mappings().first()
+        if pending_response:
+            return self._handle_customer_command(chat_id, text, customer)
+        if not internal and not customer:
+            return self._neutral(chat_id)
         if internal:
             return self._handle_internal_command(chat_id, text, internal, message)
         return self._handle_customer_command(chat_id, text, customer)
@@ -331,7 +711,11 @@ class TelegramService:
         now = utc_now()
         self.db.execute(sqlite_insert(models.telegram_customer_links).values(tenant_id=row["tenant_id"], customer_id=row["customer_id"], chat_id=chat_id, telegram_username=message.get("from", {}).get("username"), status="LINKED", linked_at=now, created_at=now, updated_at=now).on_conflict_do_update(index_elements=["tenant_id", "customer_id"], set_={"chat_id": chat_id, "status": "LINKED", "linked_at": now, "blocked_at": None, "updated_at": now}))
         self.db.execute(update(models.telegram_link_codes).where(models.telegram_link_codes.c.id == row["id"]).values(used_at=now))
-        self.port.send_message(chat_id, f"Vinculado con {tenant or 'Cotización Express'}.")
+        self.port.send_message(
+            chat_id,
+            f"Vinculado con {tenant or 'Cotización Express'}. Usa los botones del mensaje para responder cotizaciones.",
+            self._customer_menu_markup(),
+        )
         self.db.commit()
         return {"ok": True}
 
@@ -352,62 +736,121 @@ class TelegramService:
         now = utc_now()
         self.db.execute(sqlite_insert(models.telegram_user_links).values(tenant_id=user["tenant_id"], user_id=user["id"], chat_id=chat_id, telegram_username=message.get("from", {}).get("username"), status="LINKED", linked_at=now, blocked_at=None, created_at=now, updated_at=now).on_conflict_do_update(index_elements=["chat_id"], set_={"tenant_id": user["tenant_id"], "user_id": user["id"], "status": "LINKED", "linked_at": now, "blocked_at": None, "updated_at": now}))
         self.db.execute(update(models.telegram_pending_inputs).where(models.telegram_pending_inputs.c.chat_id == chat_key).values(expires_at=now))
-        self.port.send_message(chat_id, "Usuario interno vinculado correctamente.")
+        linked = self._internal_link(chat_id)
+        if linked:
+            self._send_internal_menu(
+                chat_id,
+                self._context_for_internal(linked),
+                "Usuario vinculado correctamente. Estas son las opciones disponibles para tu rol.",
+            )
+        else:
+            self.port.send_message(chat_id, "Usuario interno vinculado correctamente.")
         self.db.commit()
         return {"ok": True}
 
     def _handle_internal_command(self, chat_id: str, text: str, link, message: dict) -> dict:
         context = self._context_for_internal(link)
-        if text == "/mis_cotizaciones":
-            rows = self.db.execute(select(models.quote_versions).where(models.quote_versions.c.tenant_id == context.tenant_id, models.quote_versions.c.deleted_at.is_(None)).order_by(models.quote_versions.c.created_at.desc()).limit(5)).mappings().all()
-            if not rows:
-                self.port.send_message(
-                    chat_id,
-                    "No hay cotizaciones.",
-                    self._mini_app_markup("Crear cotización", "cotizaciones/nueva"),
-                )
-            else:
-                msg = "\n".join([f"- {r['id'][:8]} {r['status']} ${int(r['total_cents'])/100:.2f}" for r in rows])
-                self.port.send_message(chat_id, msg, self._mini_app_markup("Ver cotizaciones", "cotizaciones"))
-            self.db.commit()
+        if context.must_change_password:
+            self._send_internal_menu(chat_id, context, "")
             return {"ok": True}
-        if text == "/configurar":
-            if context.role != "BUSINESS_ADMIN":
-                self.port.send_message(chat_id, "No tienes permisos para configurar.")
-            else:
-                self.port.send_message(
-                    chat_id,
-                    "Abre la Mini App para configurar el negocio."
-                    if self.settings.telegram_mini_app_url
-                    else "Configura TELEGRAM_MINI_APP_URL para usar la Mini App.",
-                    self._mini_app_markup("Configurar negocio", "configuracion"),
-                )
-            self.db.commit()
+        pending = self._pending_quote_flow(chat_id)
+        if pending and pending["step"] == "QUANTITY":
+            return self._handle_quote_quantity(chat_id, context, text)
+        if pending and text.strip().lower() in {"cancelar", "cancel", "/cancelar"}:
+            self._clear_quote_flow(chat_id)
+            self._send_internal_menu(chat_id, context, "Creación de cotización cancelada.")
             return {"ok": True}
-        if text == "/nueva":
-            self.port.send_message(
+
+        intent = self._intent(text)
+        if intent in {"menu", "help"}:
+            self._send_internal_menu(
                 chat_id,
-                "Abre la Mini App para crear y emitir una cotización."
-                if self.settings.telegram_mini_app_url
-                else "Configura TELEGRAM_MINI_APP_URL para usar la Mini App.",
-                self._mini_app_markup("Nueva cotización", "cotizaciones/nueva"),
+                context,
+                "Estas son las opciones disponibles para tu rol. También puedes escribir qué necesitas.",
             )
+            return {"ok": True}
+        if intent == "quotes":
+            statement = select(models.quote_versions).where(
+                models.quote_versions.c.tenant_id == context.tenant_id,
+                models.quote_versions.c.deleted_at.is_(None),
+            )
+            if context.role == "SELLER":
+                statement = statement.where(models.quote_versions.c.seller_id == context.user_id)
+            rows = self.db.execute(
+                statement.order_by(models.quote_versions.c.created_at.desc()).limit(5)
+            ).mappings().all()
+            if not rows:
+                self._send_internal_menu(chat_id, context, "No hay cotizaciones disponibles para tu cuenta.")
+            else:
+                msg = "\n".join(
+                    f"• {row['id'][:8]} · {row['status']} · ${int(row['total_cents']) / 100:.2f} COP"
+                    for row in rows
+                )
+                self._send_internal_menu(chat_id, context, msg)
             self.db.commit()
             return {"ok": True}
-        self.port.send_message(chat_id, "Comando no reconocido. Usa /ayuda.")
+        if intent == "new_quote":
+            return self._start_quote_flow(chat_id, context)
+        if intent == "users":
+            if context.role != "BUSINESS_ADMIN":
+                self._send_internal_menu(chat_id, context, "No tienes permiso para gestionar usuarios.")
+                return {"ok": True}
+            self._open_app(chat_id, context, "Gestionar usuarios", "usuarios")
+            return {"ok": True}
+        if intent == "customers":
+            self._open_app(chat_id, context, "Clientes", "clientes")
+            return {"ok": True}
+        if intent == "settings":
+            if context.role != "BUSINESS_ADMIN":
+                self._send_internal_menu(chat_id, context, "No tienes permiso para configurar el negocio.")
+                return {"ok": True}
+            self._open_app(chat_id, context, "Configuración", "configuracion")
+            return {"ok": True}
+        if intent == "reports":
+            if context.role != "BUSINESS_ADMIN":
+                self._send_internal_menu(chat_id, context, "No tienes permiso para ver los reportes.")
+                return {"ok": True}
+            self._open_app(chat_id, context, "Reportes", "reportes")
+            return {"ok": True}
+        if intent == "catalog":
+            if context.role != "BUSINESS_ADMIN":
+                self._send_internal_menu(chat_id, context, "No tienes permiso para gestionar el catálogo.")
+                return {"ok": True}
+            self._open_app(chat_id, context, "Catálogo", "catalogo")
+            return {"ok": True}
+        if intent == "app":
+            self._open_app(chat_id, context, "Cotización Express", "")
+            return {"ok": True}
+        self._send_internal_menu(
+            chat_id,
+            context,
+            "No reconocí esa solicitud. Elige una opción del menú o descríbela de otra forma.",
+        )
         self.db.commit()
         return {"ok": True}
 
     def _handle_customer_command(self, chat_id: str, text: str, link) -> dict:
-        pending = self.db.execute(select(models.telegram_pending_inputs).where(models.telegram_pending_inputs.c.chat_id == str(chat_id), models.telegram_pending_inputs.c.expires_at > utc_now()).order_by(models.telegram_pending_inputs.c.created_at.desc())).mappings().first()
+        pending = self.db.execute(
+            select(models.telegram_pending_inputs)
+            .where(
+                models.telegram_pending_inputs.c.chat_id == str(chat_id),
+                models.telegram_pending_inputs.c.flow == "RESPONSE",
+                models.telegram_pending_inputs.c.expires_at > utc_now(),
+            )
+        ).mappings().first()
         if pending:
             payload = json.loads(pending["payload_json"] or "{}")
             if pending["step"] == "CONFIRM_ACCEPT":
-                if text.strip().upper() == "SI":
-                    PublicQuoteService(self.db).respond(token=None, response_type="ACEPTAR", note="Confirmado por Telegram", occurred_at=utc_now(), channel="TELEGRAM", idempotency_key=f"tg-confirm:{pending['chat_id']}", quote_id=payload.get("quote_id"), tenant_id=payload.get("tenant_id"))
+                answer = text.strip().upper()
+                if answer == "SI":
+                    PublicQuoteService(self.db).respond(token=None, response_type="ACEPTAR", note="Confirmado por Telegram", occurred_at=utc_now(), channel="TELEGRAM", idempotency_key=f"tg-confirm:{pending['delivery_id']}", quote_id=payload.get("quote_id"), tenant_id=payload.get("tenant_id"))
                     self.port.send_message(chat_id, "Aceptación registrada.")
-                else:
+                elif answer == "NO":
                     self.port.send_message(chat_id, "Acción cancelada.")
+                else:
+                    self.port.send_message(chat_id, "Responde SI para aceptar o NO para cancelar.")
+                    self.db.commit()
+                    return {"ok": True}
                 self.db.execute(update(models.telegram_pending_inputs).where(models.telegram_pending_inputs.c.chat_id == pending["chat_id"]).values(expires_at=utc_now()))
                 self.db.commit()
                 return {"ok": True}
@@ -421,15 +864,23 @@ class TelegramService:
                     self.port.send_message(chat_id, "Debes indicar un motivo.")
                     self.db.commit()
                     return {"ok": True}
-                PublicQuoteService(self.db).respond(token=None, response_type=payload.get("action"), note=note, occurred_at=utc_now(), channel="TELEGRAM", idempotency_key=f"tg-reason:{pending['chat_id']}", quote_id=payload.get("quote_id"), tenant_id=payload.get("tenant_id"))
+                PublicQuoteService(self.db).respond(token=None, response_type=payload.get("action"), note=note, occurred_at=utc_now(), channel="TELEGRAM", idempotency_key=f"tg-reason:{pending['delivery_id']}", quote_id=payload.get("quote_id"), tenant_id=payload.get("tenant_id"))
                 self.db.execute(update(models.telegram_pending_inputs).where(models.telegram_pending_inputs.c.chat_id == pending["chat_id"]).values(expires_at=utc_now()))
                 self.port.send_message(chat_id, "Respuesta registrada.")
                 self.db.commit()
                 return {"ok": True}
-        if text == "/ayuda":
-            self.port.send_message(chat_id, "Puedes responder cotizaciones con los botones o solicitar ajuste.")
+        if self._intent(text) in {"menu", "help"}:
+            self.port.send_message(
+                chat_id,
+                "Puedes consultar las cotizaciones que te envíen y responder con los botones de cada mensaje.",
+                self._customer_menu_markup(),
+            )
         else:
-            self.port.send_message(chat_id, "Usa los botones del mensaje de cotización para responder.")
+            self.port.send_message(
+                chat_id,
+                "No reconocí esa solicitud. Usa los botones del mensaje de cotización o escribe «ayuda».",
+                self._customer_menu_markup(),
+            )
         self.db.commit()
         return {"ok": True}
 

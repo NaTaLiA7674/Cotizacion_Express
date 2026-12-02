@@ -11,6 +11,7 @@ from app.api.schemas.quotes import (
     NewVersionRequest,
     OrderStateUpdate,
     QuoteCreateRequest,
+    QuoteCalculationPreview,
     QuoteHistoryView,
     QuotePatchRequest,
     PublicLinkRequest,
@@ -67,6 +68,16 @@ def create_quote(
 ) -> QuoteVersionView:
     result = _idempotent(request, db, "API-024", context, payload.model_dump(), lambda: _service(request, db).create(context, payload))
     return QuoteVersionView(**result)
+
+
+@router.post("/quotes/preview", operation_id="API-055", response_model=QuoteCalculationPreview)
+def calculate_quote_preview(
+    payload: QuoteCreateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    context=Depends(get_internal_context),
+) -> QuoteCalculationPreview:
+    return QuoteCalculationPreview(**_service(request, db).calculate_preview(context, payload))
 
 
 @router.get("/quotes/{quote_id}", operation_id="API-025", response_model=QuoteVersionView)

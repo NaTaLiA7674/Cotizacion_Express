@@ -14,6 +14,7 @@ class CustomerCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     nombre: str
+    customer_type: Literal["PERSONA", "EMPRESA"] = "PERSONA"
     nit: str | None = None
     email: str | None = None
     telefono: str | None = None
@@ -24,6 +25,7 @@ class CustomerUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     nombre: str | None = None
+    customer_type: Literal["PERSONA", "EMPRESA"] | None = None
     nit: str | None = None
     email: str | None = None
     telefono: str | None = None
@@ -33,6 +35,7 @@ class CustomerUpdate(BaseModel):
 class CustomerView(BaseModel):
     id: str
     nombre: str
+    customer_type: Literal["PERSONA", "EMPRESA"] = "PERSONA"
     nit: str | None
     email: str | None
     telefono: str | None

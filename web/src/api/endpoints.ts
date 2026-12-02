@@ -17,6 +17,7 @@ import {
   adaptTenantSettings,
   adaptTelegramLink,
   adaptUser,
+  adaptTotals,
   asMoney
 } from './adapters';
 import type {
@@ -24,6 +25,7 @@ import type {
   CatalogItem,
   Category,
   Customer,
+  CustomerType,
   DecisionType,
   Metrics,
   Money,
@@ -42,6 +44,7 @@ import type {
   TelegramLink,
   TelegramStatus,
   TenantSettings,
+  Totals,
   User
 } from './types';
 
@@ -134,6 +137,7 @@ export async function getCustomer(id: string): Promise<Customer> {
 
 export interface CustomerInput {
   name: string;
+  customerType: CustomerType;
   document: string;
   email: string;
   phone?: string;
@@ -142,9 +146,18 @@ export interface CustomerInput {
 
 export async function createCustomer(input: CustomerInput): Promise<Customer> {
   const body = usesMockRoutes
-    ? { name: input.name, document: input.document, email: input.email, phone: input.phone ?? '', address: input.address ?? '' }
-    : { nombre: input.name, nit: input.document, email: input.email, telefono: input.phone ?? null, direccion: input.address ?? null };
+    ? { name: input.name, customer_type: input.customerType, document: input.document, email: input.email, phone: input.phone ?? '', address: input.address ?? '' }
+    : { nombre: input.name, customer_type: input.customerType, nit: input.document, email: input.email, telefono: input.phone ?? null, direccion: input.address ?? null };
   const customer = adaptCustomer(await api<unknown>('/api/v1/customers', { method: 'POST', body }));
+  rememberCustomer(customer);
+  return customer;
+}
+
+export async function updateCustomer(id: string, input: CustomerInput): Promise<Customer> {
+  const body = usesMockRoutes
+    ? { name: input.name, customer_type: input.customerType, document: input.document, email: input.email, phone: input.phone ?? '', address: input.address ?? '' }
+    : { nombre: input.name, customer_type: input.customerType, nit: input.document, email: input.email, telefono: input.phone ?? null, direccion: input.address ?? null };
+  const customer = adaptCustomer(await api<unknown>(`/api/v1/customers/${id}`, { method: 'PATCH', body }));
   rememberCustomer(customer);
   return customer;
 }
@@ -158,6 +171,13 @@ export async function resetPassword(token: string, password: string, confirmPass
     ? { token, password, confirm_password: confirmPassword }
     : { token, new_password: password };
   await api<void>('/api/v1/auth/password/reset', { method: 'POST', body, public: true });
+}
+
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await api<void>('/api/v1/auth/password/change', {
+    method: 'POST',
+    body: { current_password: currentPassword, new_password: newPassword }
+  });
 }
 
 export async function listUsers(): Promise<Page<User>> {
@@ -203,8 +223,12 @@ export async function createCategory(name: string): Promise<Category> {
 export interface CatalogItemInput {
   name: string;
   code: string;
+  description: string;
+  reference: string;
+  unit: string;
   price: string;
-  categoryId: string;
+  categoryId: string | null;
+  defaultTaxId: string | null;
 }
 
 export async function createCatalogItem(input: CatalogItemInput): Promise<CatalogItem> {
@@ -212,22 +236,49 @@ export async function createCatalogItem(input: CatalogItemInput): Promise<Catalo
     ? {
       name: input.name,
       code: input.code,
-      description: input.code,
+      description: input.description,
+      reference: input.reference,
       category_id: input.categoryId,
-      unit: 'unidad',
+      unit: input.unit,
       unit_price: { amount: amount(input.price), currency: 'COP' }
     }
     : {
       category_id: input.categoryId || null,
       sku: input.code || `SKU-${Date.now()}`,
       name: input.name,
-      reference: input.code || null,
-      unit: 'unidad',
+      description: input.description,
+      reference: input.reference || null,
+      unit: input.unit,
       unit_price: amount(input.price),
-      default_tax_id: null,
+      default_tax_id: input.defaultTaxId,
       active: true
     };
   return adaptCatalogItem(await api<unknown>('/api/v1/catalog-items', { method: 'POST', body }));
+}
+
+export async function updateCatalogItem(id: string, input: CatalogItemInput): Promise<CatalogItem> {
+  const body = usesMockRoutes
+    ? {
+      name: input.name,
+      code: input.code,
+      description: input.description,
+      reference: input.reference,
+      category_id: input.categoryId,
+      unit: input.unit,
+      unit_price: { amount: amount(input.price), currency: 'COP' }
+    }
+    : {
+      category_id: input.categoryId,
+      sku: input.code,
+      name: input.name,
+      description: input.description,
+      reference: input.reference || null,
+      unit: input.unit,
+      unit_price: amount(input.price),
+      default_tax_id: input.defaultTaxId,
+      active: true
+    };
+  return adaptCatalogItem(await api<unknown>(`/api/v1/catalog-items/${id}`, { method: 'PATCH', body }));
 }
 
 export async function createTax(name: string, rate: string): Promise<Tax> {
@@ -261,47 +312,112 @@ export async function getQuote(id: string): Promise<Quote> {
   return quote;
 }
 
+export interface QuoteDraftLineInput {
+  catalogItemId: string | null;
+  description: string;
+  unit: string;
+  quantity: number;
+  unitPrice: Money;
+  discountType: 'PERCENT' | 'AMOUNT';
+  discountValue: string;
+  taxRate: string;
+}
+
+export interface QuoteAdditionalChargeInput {
+  description: string;
+  amount: string;
+  taxable: boolean;
+  taxRate: string;
+}
+
 export interface QuoteDraftInput {
   customerId: string;
   sellerId: string;
-  items: QuoteItem[];
+  items: QuoteDraftLineInput[];
+  additionalCharges: QuoteAdditionalChargeInput[];
+  globalDiscount: string;
   notesInternal: string;
   notesPublic: string;
   validUntil: string;
 }
 
-function quoteLines(items: QuoteItem[]): Record<string, unknown>[] {
-  return items.map((item) => ({
-    description: item.description,
-    quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
-    unit_price: { amount: amount(item.unit_price.amount), currency: item.unit_price.currency || 'COP' },
-    line_discount: { type: 'AMOUNT', value: amount(item.discount.amount) },
-    tax_rate: '0.00'
-  }));
+function quoteLines(items: Array<QuoteDraftLineInput | QuoteItem>): Record<string, unknown>[] {
+  return items.map((item) => {
+    if ('catalogItemId' in item) {
+      return {
+        catalog_item_id: item.catalogItemId,
+        description: item.description,
+        unit: item.unit,
+        quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
+        unit_price: { amount: amount(item.unitPrice.amount), currency: item.unitPrice.currency || 'COP' },
+        line_discount: { type: item.discountType, value: amount(item.discountValue) },
+        tax_rate: amount(item.taxRate)
+      };
+    }
+
+    return {
+      catalog_item_id: item.catalog_item_id,
+      description: item.description,
+      unit: item.unit ?? 'unidad',
+      quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
+      unit_price: { amount: amount(item.unit_price.amount), currency: item.unit_price.currency || 'COP' },
+      line_discount: { type: 'AMOUNT', value: amount(item.discount.amount) },
+      tax_rate: amount(item.tax_rate ?? '0.00')
+    };
+  });
+}
+
+function quoteDraftBody(input: QuoteDraftInput): Record<string, unknown> {
+  const globalDiscount = Number(input.globalDiscount) > 0
+    ? { type: 'PERCENT', value: amount(input.globalDiscount) }
+    : null;
+  const additionals = input.additionalCharges.filter((charge) => charge.description.trim() && Number(charge.amount) > 0)
+    .map((charge) => ({
+      kind: 'OTRO',
+      description: charge.description.trim(),
+      unit: 'unidad',
+      amount: { amount: amount(charge.amount), currency: 'COP' },
+      taxable: charge.taxable,
+      tax_rate: charge.taxable ? amount(charge.taxRate) : '0.00'
+    }));
+  return {
+    customer_id: input.customerId,
+    seller_id: input.sellerId,
+    lines: quoteLines(input.items),
+    additional_charges: additionals,
+    global_discount: globalDiscount,
+    conditions: input.notesPublic,
+    notes: input.notesInternal,
+    valid_until: input.validUntil
+  };
 }
 
 export async function createQuote(input: QuoteDraftInput): Promise<{ id: string }> {
   const body = usesMockRoutes
     ? {
-      customer_id: input.customerId,
-      seller_id: input.sellerId,
-      items: input.items,
+      ...quoteDraftBody(input),
+      items: quoteLines(input.items).map((line, index) => ({
+        ...line,
+        id: `draft-${index + 1}`,
+        discount: { amount: input.items[index].discountType === 'AMOUNT' ? amount(input.items[index].discountValue) : '0.00', currency: input.items[index].unitPrice.currency },
+        line_total: { amount: '0.00', currency: input.items[index].unitPrice.currency }
+      })),
       notes_internal: input.notesInternal,
-      notes_public: input.notesPublic,
-      valid_until: input.validUntil
+      notes_public: input.notesPublic
     }
-    : {
-      customer_id: input.customerId,
-      seller_id: input.sellerId,
-      lines: quoteLines(input.items),
-      conditions: input.notesPublic,
-      notes: input.notesInternal,
-      valid_until: input.validUntil
-    };
+    : quoteDraftBody(input);
   const raw = await api<unknown>('/api/v1/quotes', { method: 'POST', body });
   const created = adaptQuote(raw);
   rememberValidUntil(created.id, input.validUntil);
   return { id: created.id };
+}
+
+export async function previewQuote(input: QuoteDraftInput): Promise<Totals> {
+  const totals = await api<unknown>('/api/v1/quotes/preview', {
+    method: 'POST',
+    body: quoteDraftBody(input)
+  });
+  return adaptTotals(recordResponse(totals).totals);
 }
 
 export async function updateQuote(quote: Quote, patch: Partial<Quote>): Promise<Quote> {
@@ -309,6 +425,7 @@ export async function updateQuote(quote: Quote, patch: Partial<Quote>): Promise<
     ? {
       customer_id: patch.customer_id,
       items: patch.items,
+      global_discount_rate: patch.global_discount_rate,
       notes_internal: patch.notes_internal,
       notes_public: patch.notes_public,
       valid_until: patch.valid_until
@@ -317,6 +434,11 @@ export async function updateQuote(quote: Quote, patch: Partial<Quote>): Promise<
       customer_id: patch.customer_id ?? quote.customer_id,
       seller_id: undefined,
       lines: patch.items ? quoteLines(patch.items) : undefined,
+      global_discount: patch.global_discount_rate === undefined
+        ? undefined
+        : Number(patch.global_discount_rate) > 0
+          ? { type: 'PERCENT', value: amount(patch.global_discount_rate) }
+          : null,
       conditions: patch.notes_public ?? quote.notes_public,
       notes: patch.notes_internal ?? quote.notes_internal,
       valid_until: patch.valid_until ?? quote.valid_until ?? undefined
@@ -421,11 +543,10 @@ export async function convertQuoteToOrder(id: string): Promise<string> {
   return String(data.order_number ?? '');
 }
 
-export async function shareQuote(quote: Quote, channel: ResponseChannel, recipient: string): Promise<void> {
-  const apiChannel = channel === 'EMAIL' ? 'MANUAL' : channel;
+export async function shareQuote(quote: Quote, channel: 'MANUAL' | 'WHATSAPP' | 'OTRO', recipient: string): Promise<void> {
   await api(`/api/v1/quotes/${quote.id}/share`, {
     method: 'POST',
-    body: { channel: apiChannel, recipient, note: null },
+    body: { channel, recipient: recipient || null, note: null },
     ...ifMatch(quote.version)
   });
 }
@@ -490,9 +611,32 @@ export async function updateOrder(order: Order, status: OrderStatus, reason?: st
   }));
 }
 
-export async function getMetrics(): Promise<Metrics> {
+export interface QuoteReportFilters {
+  fromDate?: string;
+  toDate?: string;
+  customerId?: string;
+  sellerId?: string;
+  status?: string;
+  minTotalCents?: number;
+  maxTotalCents?: number;
+  page?: number;
+  pageSize?: number;
+}
+
+export async function getMetrics(filters: QuoteReportFilters = {}): Promise<Metrics> {
   const path = usesMockRoutes ? '/api/v1/reports/metrics' : '/api/v1/reports/quote-metrics';
-  return adaptMetrics(await api<unknown>(path));
+  const query = {
+    from_date: filters.fromDate || undefined,
+    to_date: filters.toDate || undefined,
+    customer_id: filters.customerId || undefined,
+    seller_id: filters.sellerId || undefined,
+    status: filters.status || undefined,
+    min_total: filters.minTotalCents,
+    max_total: filters.maxTotalCents,
+    page: filters.page ?? 1,
+    page_size: filters.pageSize ?? 50
+  };
+  return adaptMetrics(await api<unknown>(path, { query }));
 }
 
 export async function getTelegramStatus(customerId: string): Promise<TelegramStatus> {
@@ -538,7 +682,11 @@ export async function updateTenantSettings(form: TenantSettings): Promise<Tenant
       quote_prefix: form.quote_prefix ?? 'COT',
       order_prefix: form.order_prefix ?? 'PED',
       conditions: form.conditions ?? '',
-      conversion_enabled: form.conversion_enabled ?? true
+      conversion_enabled: form.conversion_enabled ?? true,
+      default_template_key: form.default_template_key ?? 'default',
+      discount_presets: form.discount_presets,
+      logo: form.logo,
+      remove_logo: form.remove_logo,
     };
   return adaptTenantSettings(await api<unknown>('/api/v1/tenant/settings', { method: 'PATCH', body }));
 }
@@ -557,7 +705,9 @@ export interface PlatformTenantInput {
   adminEmail: string;
 }
 
-export async function createPlatformTenant(input: PlatformTenantInput): Promise<PlatformTenant> {
+export async function createPlatformTenant(
+  input: PlatformTenantInput
+): Promise<{ tenant: PlatformTenant; initialPassword?: string }> {
   const body = usesMockRoutes
     ? { name: input.name, slug: input.slug }
     : {
@@ -567,7 +717,14 @@ export async function createPlatformTenant(input: PlatformTenantInput): Promise<
       admin: { full_name: input.adminName, email: input.adminEmail }
     };
   const raw = await api<unknown>('/api/v1/platform/tenants', { method: 'POST', body });
-  return adaptPlatformTenant(raw, { id: '', name: input.name, slug: input.slug, status: 'ACTIVO', plan: '' });
+  const response = recordResponse(raw);
+  const initialPassword = typeof response.initial_password === 'string'
+    ? response.initial_password
+    : undefined;
+  return {
+    tenant: adaptPlatformTenant(raw, { id: '', name: input.name, slug: input.slug, status: 'ACTIVO', plan: '' }),
+    initialPassword
+  };
 }
 
 export async function changePlatformTenantState(tenant: PlatformTenant, status: PlatformTenant['status']): Promise<PlatformTenant> {

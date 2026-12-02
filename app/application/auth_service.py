@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.application.tenant_context import TenantContext
-from app.domain.errors import RateLimitExceeded, UnauthorizedError
+from app.domain.errors import RateLimitExceeded, UnauthorizedError, ValidationError
 from app.domain.token import TokenService
 from app.infrastructure.db import models
 from app.infrastructure.db.session import utc_now
@@ -22,6 +22,7 @@ class LoginResult:
     tenant_id: str | None
     csrf_token: str
     session_token: str
+    must_change_password: bool
 
 
 def ip_bucket(ip: str | None) -> str:
@@ -137,6 +138,7 @@ class AuthService:
             tenant_id=user["tenant_id"],
             csrf_token=csrf_token,
             session_token=session_token,
+            must_change_password=bool(user["must_change_password"]),
         )
 
     def logout(self, token: str) -> None:
@@ -152,4 +154,24 @@ class AuthService:
             user_id=row["id"],
             role=row["role"],
             correlation_id=correlation_id,
+            must_change_password=bool(row["must_change_password"]),
         )
+
+    def change_password(self, context: TenantContext, current_password: str, new_password: str) -> None:
+        user = self.db.execute(
+            select(models.users).where(models.users.c.id == context.user_id)
+        ).mappings().first()
+        if not user or not self.hasher.verify(user["password_hash"], current_password):
+            raise UnauthorizedError("La contraseña actual no es correcta")
+        if current_password == new_password:
+            raise ValidationError("La nueva contraseña debe ser diferente")
+        self.db.execute(
+            models.users.update()
+            .where(models.users.c.id == context.user_id)
+            .values(
+                password_hash=self.hasher.hash(new_password),
+                must_change_password=0,
+                updated_at=utc_now(),
+            )
+        )
+        self.db.commit()

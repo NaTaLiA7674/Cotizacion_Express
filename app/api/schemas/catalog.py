@@ -53,6 +53,7 @@ class CatalogItemCreate(BaseModel):
     category_id: str | None = None
     sku: str
     name: str
+    description: str = ""
     reference: str | None = None
     unit: str = "unidad"
     unit_price: MoneyString = "0.00"
@@ -66,6 +67,7 @@ class CatalogItemUpdate(BaseModel):
     category_id: str | None = None
     sku: str | None = None
     name: str | None = None
+    description: str | None = None
     reference: str | None = None
     unit: str | None = None
     unit_price: MoneyString | None = None
@@ -78,6 +80,7 @@ class CatalogItemView(BaseModel):
     category_id: str | None
     sku: str
     name: str
+    description: str
     reference: str | None
     unit: str
     unit_price: MoneyString

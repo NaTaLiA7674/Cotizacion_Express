@@ -12,6 +12,7 @@ import { useMutation } from '../../../components/useMutation';
 import { useNotify } from '../../../components/ToastProvider';
 import { formatDate } from '../../../i18n/format';
 import { t, type TranslationKey } from '../../../i18n/es';
+import { useSession } from '../../../app/SessionProvider';
 
 const statuses: QuoteStatus[] = [
   'BORRADOR', 'EMITIDA', 'ENVIADA', 'VISTA', 'ACEPTADA', 'RECHAZADA',
@@ -19,10 +20,12 @@ const statuses: QuoteStatus[] = [
 ];
 
 export function QuotesPage() {
+  const { session } = useSession();
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const notify = useNotify();
+  const canCreateQuotes = session?.user.role === 'SELLER';
 
   const load = useCallback(() => {
     void listQuotes(search, status).then((page) => setQuotes(page.items));
@@ -52,7 +55,7 @@ export function QuotesPage() {
       cell: (quote) => (
         <div className="actions-cell">
           <Link className="btn btn-secondary btn-sm" to={`/cotizaciones/${quote.id}`}>{t('common.view')}</Link>
-          <Button variant="secondary" className="btn-sm" onClick={() => void duplicate.run(quote)} loading={duplicate.pending}>{t('quotes.duplicate')}</Button>
+          {canCreateQuotes ? <Button variant="secondary" className="btn-sm" onClick={() => void duplicate.run(quote)} loading={duplicate.pending}>{t('quotes.duplicate')}</Button> : null}
         </div>
       )
     }
@@ -63,7 +66,7 @@ export function QuotesPage() {
       <PageHeader
         titleKey="quotes.title"
         subtitleKey="quotes.subtitle"
-        actions={<Link className="btn" to="/cotizaciones/nueva">{t('quotes.new')}</Link>}
+        actions={canCreateQuotes ? <Link className="btn" to="/cotizaciones/nueva">{t('quotes.new')}</Link> : null}
       />
       <section className="card">
         <div className="row">

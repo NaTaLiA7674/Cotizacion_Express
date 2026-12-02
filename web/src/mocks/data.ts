@@ -20,6 +20,7 @@ const cash = (amount: number, currency = 'COP') => ({ amount: amount.toFixed(2),
 const seedCustomer = (id: string, name: string, document: string, email: string, linked = false): Customer => ({
   id,
   name,
+  customer_type: 'EMPRESA',
   document,
   email,
   phone: `+57 300 000 ${id.padStart(4, '0')}`,
@@ -43,6 +44,10 @@ export const db = {
     currency: 'COP',
     tax_rate: '0.19',
     quote_validity_days: 15,
+    primary_color: '#2563EB',
+    default_template_key: 'default' as const,
+    discount_presets: [],
+    logo_mime: null,
     features: { telegram_enabled: true }
   } as TenantSettings,
   tenants: [
@@ -59,12 +64,12 @@ export const db = {
     { id: 'cat-3', name: 'Licencias', code: 'LIC' }
   ] as Category[],
   items: [
-    { id: 'i-1', name: 'Consultoría técnica', code: 'CONS-01', description: 'Diagnóstico y acompañamiento', unit_price: cash(850000), category_id: 'cat-1', unit: 'hora', active: true },
-    { id: 'i-2', name: 'Router corporativo', code: 'ROU-01', description: 'Equipo de red de alta disponibilidad', unit_price: cash(1250000), category_id: 'cat-2', unit: 'unidad', active: true },
-    { id: 'i-3', name: 'Licencia anual', code: 'LIC-01', description: 'Suscripción anual por usuario', unit_price: cash(240000), category_id: 'cat-3', unit: 'usuario', active: true }
+    { id: 'i-1', name: 'Consultoría técnica', code: 'CONS-01', reference: 'CONS-01', description: 'Diagnóstico y acompañamiento', unit_price: cash(850000), category_id: 'cat-1', unit: 'hora', active: true, default_tax_id: 'tax-1' },
+    { id: 'i-2', name: 'Router corporativo', code: 'ROU-01', reference: 'ROU-01', description: 'Equipo de red de alta disponibilidad', unit_price: cash(1250000), category_id: 'cat-2', unit: 'unidad', active: true, default_tax_id: 'tax-1' },
+    { id: 'i-3', name: 'Licencia anual', code: 'LIC-01', reference: 'LIC-01', description: 'Suscripción anual por usuario', unit_price: cash(240000), category_id: 'cat-3', unit: 'usuario', active: true, default_tax_id: 'tax-1' }
   ] as CatalogItem[],
   taxes: [
-    { id: 'tax-1', name: 'IVA', rate: '0.19', active: true }
+    { id: 'tax-1', name: 'IVA', rate: '19.00', active: true }
   ] as Tax[],
   quotes: [] as Quote[],
   orders: [] as Order[],
@@ -103,23 +108,60 @@ export function audit(action: string, entity: string, entityId: string, detail =
   });
 }
 
-export function metrics(): Metrics {
-  const issued = db.quotes.filter((quote) => quote.status !== 'BORRADOR');
-  const accepted = db.quotes.filter((quote) => ['ACEPTADA', 'CONVERTIDA'].includes(quote.status));
+export function metrics(filters: {
+  from_date?: string | null;
+  to_date?: string | null;
+  customer_id?: string | null;
+  seller_id?: string | null;
+  status?: string | null;
+  min_total?: string | null;
+  max_total?: string | null;
+  page?: string | null;
+  page_size?: string | null;
+} = {}): Metrics {
+  const filtered = db.quotes.filter((quote) => {
+    if (filters.customer_id && quote.customer_id !== filters.customer_id) return false;
+    if (filters.seller_id && quote.seller_id !== filters.seller_id) return false;
+    if (filters.status && quote.status !== filters.status) return false;
+    const created = new Date(quote.created_at).getTime();
+    if (filters.from_date && created < new Date(filters.from_date).getTime()) return false;
+    if (filters.to_date && created > new Date(`${filters.to_date}T23:59:59.999Z`).getTime()) return false;
+    const total = Math.round(Number(quote.totals.total.amount) * 100);
+    if (filters.min_total && total < Number(filters.min_total)) return false;
+    if (filters.max_total && total > Number(filters.max_total)) return false;
+    return true;
+  });
+  const issued = filtered.filter((quote) => quote.status !== 'BORRADOR');
+  const accepted = filtered.filter((quote) => ['ACEPTADA', 'CONVERTIDA'].includes(quote.status));
+  const page = Math.max(1, Number(filters.page ?? 1));
+  const pageSize = Math.max(1, Math.min(200, Number(filters.page_size ?? 50)));
+  const quoteRows = filtered.slice((page - 1) * pageSize, page * pageSize).map((quote) => ({
+    id: quote.id,
+    base_id: quote.id,
+    status: quote.status,
+    customer_id: quote.customer_id,
+    seller_id: quote.seller_id ?? currentUser()?.id ?? '',
+    total: quote.totals.total,
+    created_at: quote.created_at
+  }));
   return {
     quotes_issued: String(issued.length),
     conversion_rate: issued.length ? (accepted.length / issued.length).toFixed(4) : '0',
-    average_amount: cash(db.quotes.length ? Math.round(db.quotes.reduce((sum, quote) => sum + Number(quote.totals.total.amount), 0) / db.quotes.length) : 0),
-    expired: String(db.quotes.filter((quote) => quote.status === 'VENCIDA').length),
-    pending: String(db.quotes.filter((quote) => ['EMITIDA', 'ENVIADA'].includes(quote.status)).length),
+    average_amount: cash(filtered.length ? Math.round(filtered.reduce((sum, quote) => sum + Number(quote.totals.total.amount), 0) / filtered.length) : 0),
+    expired: String(filtered.filter((quote) => quote.status === 'VENCIDA').length),
+    pending: String(filtered.filter((quote) => ['EMITIDA', 'ENVIADA'].includes(quote.status)).length),
     by_month: [
       { month: '2026-10', count: String(Math.max(0, issued.length - 1)) },
       { month: '2026-11', count: String(issued.length) }
     ],
-    by_status: ['BORRADOR', 'EMITIDA', 'ACEPTADA', 'VENCIDA'].map((status) => ({
+    by_status: [...new Set(filtered.map((quote) => quote.status))].map((status) => ({
       status: status as Quote['status'],
-      count: String(db.quotes.filter((quote) => quote.status === status).length)
-    }))
+      count: String(filtered.filter((quote) => quote.status === status).length)
+    })),
+    quote_rows: quoteRows,
+    total_matching: filtered.length,
+    page,
+    page_size: pageSize
   };
 }
 

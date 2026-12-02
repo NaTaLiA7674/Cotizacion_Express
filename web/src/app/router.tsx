@@ -1,7 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './Layout';
 import { RequireAuth } from './guards';
-import { LoginPage, RecoverPage } from '../features/auth/LoginPage';
+import { LoginPage, PasswordChangePage, RecoverPage } from '../features/auth/LoginPage';
 import { DeniedPage } from '../features/auth/DeniedPage';
 import { BuilderPage } from '../features/quotes/builder/BuilderPage';
 import { QuotesPage } from '../features/quotes/list/QuotesPage';
@@ -25,12 +25,13 @@ export function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/recuperar" element={<RecoverPage />} />
+      <Route path="/cambiar-clave" element={<RequireAuth><PasswordChangePage /></RequireAuth>} />
       <Route path="/acceso-denegado" element={<DeniedPage />} />
       <Route path="/c/:token" element={<PublicQuotePage />} />
       <Route element={<RequireAuth><Layout /></RequireAuth>}>
         <Route index element={<Navigate to="/cotizaciones" replace />} />
         <Route path="cotizaciones" element={<QuotesPage />} />
-        <Route path="cotizaciones/nueva" element={<RequireAuth roles={['ADMIN', 'SELLER']}><BuilderPage /></RequireAuth>} />
+        <Route path="cotizaciones/nueva" element={<RequireAuth roles={['SELLER']}><BuilderPage /></RequireAuth>} />
         <Route path="cotizaciones/:id" element={<QuoteDetailPage />} />
         <Route path="cotizaciones/:id/emitir" element={<IssuingPage />} />
         <Route path="cotizaciones/:id/compartir" element={<SharingPage />} />

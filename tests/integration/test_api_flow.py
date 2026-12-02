@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.api.deps import get_db
+from app.application.telegram_service import TelegramService
 from app.domain.token import TokenService
 from app.infrastructure.db import models
 from app.infrastructure.db.session import utc_now
@@ -96,8 +97,259 @@ def _client(db_session):
     return client, {"X-CSRF-Token": csrf}
 
 
+def _create_seller_client(admin, admin_headers, email="vendedora@pruebas.test"):
+    created = admin.post(
+        "/api/v1/users",
+        headers={**admin_headers, "Idempotency-Key": str(uuid4())},
+        json={
+            "full_name": "Vendedora Prueba",
+            "email": email,
+            "password": "Vendedora123!",
+            "role": "SELLER",
+        },
+    )
+    assert created.status_code == 201, created.text
+    seller_client = TestClient(admin.app)
+    login = seller_client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Vendedora123!"},
+    )
+    assert login.status_code == 200, login.text
+    return seller_client, {"X-CSRF-Token": login.json()["csrf_token"]}, created.json()["id"]
+
+
+def test_tenant_admin_gets_one_time_password_and_must_change_it(db_session):
+    platform_user_id = str(uuid4())
+    db_session.execute(
+        models.users.insert().values(
+            id=platform_user_id,
+            tenant_id=None,
+            email="platform@pruebas.test",
+            password_hash=PasswordHasher().hash("PlatformPass123!"),
+            full_name="Platform Admin",
+            role="PLATFORM_ADMIN",
+            state="ACTIVE",
+        )
+    )
+    db_session.commit()
+    app = create_app(_settings())
+    app.dependency_overrides[get_db] = lambda: db_session
+    platform = TestClient(app)
+    login = platform.post(
+        "/api/v1/auth/login",
+        json={"email": "platform@pruebas.test", "password": "PlatformPass123!"},
+    )
+    assert login.status_code == 200
+    assert login.json()["must_change_password"] is False
+    headers = {"X-CSRF-Token": login.json()["csrf_token"], "Idempotency-Key": "tenant-create-once"}
+    body = {
+        "razon_social": "Negocio nuevo",
+        "nit": "900123456",
+        "email_contacto": "contacto@negocio.test",
+        "admin": {"full_name": "Admin Nuevo", "email": "admin@negocio.test"},
+    }
+
+    created = platform.post("/api/v1/platform/tenants", headers=headers, json=body)
+    assert created.status_code == 201, created.text
+    initial_password = created.json()["initial_password"]
+    assert initial_password
+    assert initial_password != "Cambiar1234!"
+    admin = db_session.execute(
+        models.users.select().where(models.users.c.id == created.json()["admin_user_id"])
+    ).mappings().one()
+    assert admin["must_change_password"] == 1
+    assert PasswordHasher().verify(admin["password_hash"], initial_password)
+
+    replay = platform.post("/api/v1/platform/tenants", headers=headers, json=body)
+    assert replay.status_code == 201
+    assert replay.json()["initial_password"] is None
+    cached = db_session.execute(
+        models.idempotency_records.select().where(models.idempotency_records.c.endpoint == "API-006")
+    ).mappings().one()
+    assert initial_password not in cached["response_json"]
+
+    admin_client = TestClient(app)
+    admin_login = admin_client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@negocio.test", "password": initial_password},
+    )
+    assert admin_login.status_code == 200
+    assert admin_login.json()["must_change_password"] is True
+    assert admin_client.get("/api/v1/tenant/settings").status_code == 403
+    changed = admin_client.post(
+        "/api/v1/auth/password/change",
+        headers={"X-CSRF-Token": admin_login.json()["csrf_token"]},
+        json={"current_password": initial_password, "new_password": "NewAdminPass123!"},
+    )
+    assert changed.status_code == 204
+    assert admin_client.get("/api/v1/auth/session").json()["must_change_password"] is False
+    assert admin_client.get("/api/v1/tenant/settings").status_code == 200
+
+
+def _seller_client(db_session):
+    admin, admin_headers = _client(db_session)
+    seller_client, seller_headers, _ = _create_seller_client(admin, admin_headers)
+    return seller_client, seller_headers
+
+
+def test_only_sellers_can_register_customers_and_create_quotes(db_session):
+    admin, admin_headers = _client(db_session)
+    admin_customer = admin.post(
+        "/api/v1/customers",
+        headers={**admin_headers, "Idempotency-Key": str(uuid4())},
+        json={"nombre": "No debe crearse desde administración"},
+    )
+    assert admin_customer.status_code == 403
+
+    second_admin = admin.post(
+        "/api/v1/users",
+        headers={**admin_headers, "Idempotency-Key": str(uuid4())},
+        json={
+            "full_name": "Segundo administrador",
+            "email": "segundo-admin@pruebas.test",
+            "password": "AdminPruebas123!",
+            "role": "BUSINESS_ADMIN",
+        },
+    )
+    assert second_admin.status_code == 201, second_admin.text
+
+    seller_client, seller_headers, seller_id = _create_seller_client(admin, admin_headers)
+
+    customer = seller_client.post(
+        "/api/v1/customers",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json={"nombre": "Cliente de la vendedora"},
+    )
+    assert customer.status_code == 201, customer.text
+    quote_body = {
+        "customer_id": customer.json()["id"],
+        "seller_id": seller_id,
+        "lines": [
+            {
+                "description": "Servicio",
+                "quantity": 1,
+                "unit_price": {"amount": "100.00", "currency": "COP"},
+                "tax_rate": "0.00",
+            }
+        ],
+        "additional_charges": [],
+        "conditions": "",
+    }
+
+    denied_quote = admin.post(
+        "/api/v1/quotes",
+        headers={**admin_headers, "Idempotency-Key": str(uuid4())},
+        json=quote_body,
+    )
+    denied_preview = admin.post("/api/v1/quotes/preview", headers=admin_headers, json=quote_body)
+    assert denied_quote.status_code == denied_preview.status_code == 403
+
+    seller_settings = seller_client.patch(
+        "/api/v1/tenant/settings",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json={"discount_presets": ["5"]},
+    )
+    invalid_presets = admin.patch(
+        "/api/v1/tenant/settings",
+        headers={**admin_headers, "Idempotency-Key": str(uuid4())},
+        json={"discount_presets": ["101"]},
+    )
+    assert seller_settings.status_code == 403
+    assert invalid_presets.status_code == 422
+
+    configured_discounts = admin.patch(
+        "/api/v1/tenant/settings",
+        headers={**admin_headers, "Idempotency-Key": str(uuid4())},
+        json={"discount_presets": ["5", "10"]},
+    )
+    assert configured_discounts.status_code == 200, configured_discounts.text
+    assert configured_discounts.json()["discount_presets"] == ["5.00", "10.00"]
+
+    unconfigured_discount = seller_client.post(
+        "/api/v1/quotes",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json={**quote_body, "global_discount": {"type": "PERCENT", "value": "7.00"}},
+    )
+    unconfigured_line_discount = seller_client.post(
+        "/api/v1/quotes",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json={
+            **quote_body,
+            "lines": [
+                {
+                    **quote_body["lines"][0],
+                    "line_discount": {"type": "PERCENT", "value": "7.00"},
+                }
+            ],
+        },
+    )
+    fixed_discount = seller_client.post(
+        "/api/v1/quotes",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json={
+            **quote_body,
+            "lines": [
+                {
+                    **quote_body["lines"][0],
+                    "line_discount": {"type": "AMOUNT", "value": "1.00"},
+                }
+            ],
+        },
+    )
+    unconfigured_preview = seller_client.post(
+        "/api/v1/quotes/preview",
+        headers=seller_headers,
+        json={**quote_body, "global_discount": {"type": "PERCENT", "value": "7.00"}},
+    )
+    assert (
+        unconfigured_discount.status_code
+        == unconfigured_line_discount.status_code
+        == unconfigured_preview.status_code
+        == 400
+    )
+    assert fixed_discount.status_code == 422
+
+    preview = seller_client.post("/api/v1/quotes/preview", headers=seller_headers, json=quote_body)
+    allowed_discount = seller_client.post(
+        "/api/v1/quotes",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json={
+            **quote_body,
+            "lines": [
+                {
+                    **quote_body["lines"][0],
+                    "line_discount": {"type": "PERCENT", "value": "5.00"},
+                }
+            ],
+            "global_discount": {"type": "PERCENT", "value": "10.00"},
+        },
+    )
+    quote = seller_client.post(
+        "/api/v1/quotes",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json=quote_body,
+    )
+    assert preview.status_code == 200, preview.text
+    assert allowed_discount.status_code == 201, allowed_discount.text
+    assert quote.status_code == 201, quote.text
+    assert quote.json()["id"] in [item["id"] for item in admin.get("/api/v1/quotes").json()["items"]]
+    duplicate = admin.post(
+        f"/api/v1/quotes/{quote.json()['id']}/duplicate",
+        headers={**admin_headers, "Idempotency-Key": str(uuid4())},
+        json={},
+    )
+    assert duplicate.status_code == 403
+
+
 def test_quote_lifecycle(db_session):
-    client, headers = _client(db_session)
+    admin, admin_headers = _client(db_session)
+    configured_discounts = admin.patch(
+        "/api/v1/tenant/settings",
+        headers={**admin_headers, "Idempotency-Key": str(uuid4())},
+        json={"discount_presets": ["10.00"]},
+    )
+    assert configured_discounts.status_code == 200, configured_discounts.text
+    client, headers, _ = _create_seller_client(admin, admin_headers)
 
     customer = client.post(
         "/api/v1/customers",
@@ -290,7 +542,7 @@ def test_quote_lifecycle(db_session):
 
 
 def test_idempotency_replay(db_session):
-    client, headers = _client(db_session)
+    client, headers = _seller_client(db_session)
     key = str(uuid4())
     body = {"nombre": "Cliente Idempotente", "nit": "800999888"}
     first = client.post("/api/v1/customers", headers={**headers, "Idempotency-Key": key}, json=body)
@@ -325,8 +577,123 @@ def test_catalog_lists(db_session):
     assert any(item["name"] == "IVA" for item in taxes.json())
 
 
-def test_order_conversion_rejects_invalid_state_and_duplicate(db_session):
+def test_quote_uses_catalog_tax_and_preview_matches_discounted_totals(db_session):
     client, headers = _client(db_session)
+    seller_client, seller_headers, seller_id = _create_seller_client(client, headers)
+    configured_discounts = client.patch(
+        "/api/v1/tenant/settings",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        json={"discount_presets": ["10.00"]},
+    )
+    assert configured_discounts.status_code == 200, configured_discounts.text
+    customer = seller_client.post(
+        "/api/v1/customers",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json={"nombre": "Cliente Impuestos"},
+    )
+    assert customer.status_code == 201, customer.text
+
+    tax = client.post(
+        "/api/v1/taxes",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        json={"name": "IVA", "rate": "19.00", "active": True},
+    )
+    assert tax.status_code == 201, tax.text
+    item = client.post(
+        "/api/v1/catalog-items",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        json={
+            "sku": "SVC-IVA",
+            "name": "Servicio gravado",
+            "description": "Servicio con IVA predeterminado",
+            "category_id": None,
+            "unit": "unidad",
+            "unit_price": "100.00",
+            "default_tax_id": tax.json()["id"],
+            "active": True,
+        },
+    )
+    assert item.status_code == 201, item.text
+
+    quote_body = {
+        "customer_id": customer.json()["id"],
+        "seller_id": seller_id,
+        "lines": [
+            {
+                "catalog_item_id": item.json()["id"],
+                "description": "Servicio gravado",
+                "unit": "unidad",
+                "quantity": 1,
+                "unit_price": {"amount": "100.00", "currency": "COP"},
+            }
+        ],
+        "additional_charges": [],
+        "conditions": "",
+    }
+    default_tax_quote = seller_client.post(
+        "/api/v1/quotes",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json=quote_body,
+    )
+    assert default_tax_quote.status_code == 201, default_tax_quote.text
+    assert default_tax_quote.json()["lines"][0]["tax_rate"] == "19.00"
+    assert default_tax_quote.json()["totals"]["total"]["amount"] == "119.00"
+
+    zero_tax_body = {
+        **quote_body,
+        "lines": [{**quote_body["lines"][0], "tax_rate": "0.00"}],
+    }
+    zero_tax_quote = seller_client.post(
+        "/api/v1/quotes",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json=zero_tax_body,
+    )
+    assert zero_tax_quote.status_code == 201, zero_tax_quote.text
+    assert zero_tax_quote.json()["lines"][0]["tax_rate"] == "0.00"
+    assert zero_tax_quote.json()["totals"]["total"]["amount"] == "100.00"
+
+    report = client.get(
+        "/api/v1/reports/quote-metrics",
+        params={
+            "from_date": default_tax_quote.json()["created_at"][:10],
+            "to_date": default_tax_quote.json()["created_at"][:10],
+            "customer_id": customer.json()["id"],
+            "seller_id": seller_id,
+            "status": "BORRADOR",
+            "min_total": 11900,
+            "max_total": 11900,
+        },
+    )
+    assert report.status_code == 200, report.text
+    assert report.json()["quotes_total"] == 1
+    assert report.json()["items"][0]["id"] == default_tax_quote.json()["id"]
+
+    quotes_before_preview = len(client.get("/api/v1/quotes").json()["items"])
+    preview = seller_client.post(
+        "/api/v1/quotes/preview",
+        headers=seller_headers,
+        json={
+            **quote_body,
+            "global_discount": {"type": "PERCENT", "value": "10.00"},
+            "additional_charges": [
+                {
+                    "description": "Transporte",
+                    "amount": {"amount": "20.00", "currency": "COP"},
+                    "taxable": True,
+                    "tax_rate": "19.00",
+                }
+            ],
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["totals"]["global_discount"]["amount"] == "10.00"
+    assert preview.json()["totals"]["taxes"]["amount"] == "20.90"
+    assert preview.json()["totals"]["total"]["amount"] == "130.90"
+    assert len(client.get("/api/v1/quotes").json()["items"]) == quotes_before_preview
+
+
+def test_order_conversion_rejects_invalid_state_and_duplicate(db_session):
+    client, headers = _seller_client(db_session)
     customer = client.post(
         "/api/v1/customers",
         headers={**headers, "Idempotency-Key": str(uuid4())},
@@ -381,7 +748,24 @@ def test_telegram_polling_links_customer(db_session):
             "/api/v1/auth/login", json={"email": "admin@pruebas.test", "password": "Cambiar1234!"}
         )
         assert login.status_code == 200, login.text
-        headers = {"X-CSRF-Token": login.json()["csrf_token"]}
+        admin_headers = {"X-CSRF-Token": login.json()["csrf_token"]}
+        created_seller = client.post(
+            "/api/v1/users",
+            headers={**admin_headers, "Idempotency-Key": str(uuid4())},
+            json={
+                "full_name": "Vendedora Telegram",
+                "email": "vendedora-telegram@pruebas.test",
+                "password": "Vendedora123!",
+                "role": "SELLER",
+            },
+        )
+        assert created_seller.status_code == 201, created_seller.text
+        seller_login = client.post(
+            "/api/v1/auth/login",
+            json={"email": "vendedora-telegram@pruebas.test", "password": "Vendedora123!"},
+        )
+        assert seller_login.status_code == 200, seller_login.text
+        headers = {"X-CSRF-Token": seller_login.json()["csrf_token"]}
 
         customer = client.post(
             "/api/v1/customers",
@@ -420,3 +804,130 @@ def test_telegram_polling_links_customer(db_session):
 
         assert status == "LINKED"
         assert any("Vinculado" in message["text"] for message in fake.messages)
+
+
+def test_telegram_confirmation_routes_before_internal_commands(db_session):
+    tenant_id, user_id = _seed(db_session)
+    settings = _telegram_settings()
+    app = create_app(settings)
+    fake = FakeTelegram()
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.state.telegram_port = fake
+    client = TestClient(app)
+
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@pruebas.test", "password": "Cambiar1234!"},
+    )
+    assert login.status_code == 200, login.text
+    headers = {"X-CSRF-Token": login.json()["csrf_token"]}
+    seller_client, seller_headers, seller_id = _create_seller_client(client, headers)
+    customer = seller_client.post(
+        "/api/v1/customers",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json={"nombre": "Cliente con cuenta interna"},
+    )
+    assert customer.status_code == 201, customer.text
+    customer_id = customer.json()["id"]
+    chat_id = "555"
+    now = utc_now()
+
+    db_session.execute(
+        models.telegram_user_links.insert().values(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            chat_id=chat_id,
+            status="LINKED",
+            linked_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    link = client.post(
+        f"/api/v1/customers/{customer_id}/telegram/link",
+        headers=headers,
+    )
+    assert link.status_code == 201, link.text
+    code = link.json()["deep_link"].split("start=", 1)[1]
+    TelegramService(db_session, settings, fake).handle_webhook(
+        {
+            "message": {
+                "text": f"/start {code}",
+                "chat": {"id": chat_id},
+                "from": {"username": "cliente_tg"},
+            }
+        }
+    )
+
+    def create_delivered_quote():
+        quote = seller_client.post(
+            "/api/v1/quotes",
+            headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+            json={
+                "customer_id": customer_id,
+                "seller_id": seller_id,
+                "lines": [
+                    {
+                        "description": "Servicio",
+                        "quantity": 1,
+                        "unit_price": {"amount": "100.00", "currency": "COP"},
+                        "tax_rate": "0.00",
+                    }
+                ],
+                "additional_charges": [],
+                "conditions": "",
+                "valid_until": "2026-12-15",
+            },
+        )
+        assert quote.status_code == 201, quote.text
+        quote_id = quote.json()["id"]
+        issued = client.post(
+            f"/api/v1/quotes/{quote_id}/issue",
+            headers={
+                **headers,
+                "Idempotency-Key": str(uuid4()),
+                "If-Match": str(quote.json()["version"]),
+            },
+            json={},
+        )
+        assert issued.status_code == 200, issued.text
+        shared = client.post(
+            f"/api/v1/quotes/{quote_id}/share/telegram",
+            headers={
+                **headers,
+                "Idempotency-Key": str(uuid4()),
+                "If-Match": str(issued.json()["version"]),
+            },
+        )
+        assert shared.status_code == 200, shared.text
+        callback_data = fake.messages[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        TelegramService(db_session, settings, fake).handle_webhook(
+            {
+                "callback_query": {
+                    "id": f"callback-{quote_id}",
+                    "data": callback_data,
+                    "message": {"chat": {"id": chat_id}, "text": "Cotización enviada"},
+                }
+            }
+        )
+        return quote_id
+
+    accepted_quote_id = create_delivered_quote()
+    TelegramService(db_session, settings, fake).handle_webhook(
+        {"message": {"chat": {"id": chat_id}, "text": "SI"}}
+    )
+    assert fake.messages[-1]["text"] == "Aceptación registrada."
+    accepted_status = db_session.execute(
+        select(models.quote_versions.c.status).where(models.quote_versions.c.id == accepted_quote_id)
+    ).scalar_one()
+    assert accepted_status == "ACEPTADA"
+
+    cancelled_quote_id = create_delivered_quote()
+    TelegramService(db_session, settings, fake).handle_webhook(
+        {"message": {"chat": {"id": chat_id}, "text": "NO"}}
+    )
+    assert fake.messages[-1]["text"] == "Acción cancelada."
+    cancelled_status = db_session.execute(
+        select(models.quote_versions.c.status).where(models.quote_versions.c.id == cancelled_quote_id)
+    ).scalar_one()
+    assert cancelled_status == "ENVIADA"

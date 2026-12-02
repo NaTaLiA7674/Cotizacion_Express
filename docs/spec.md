@@ -12,6 +12,10 @@ review_owner: Product Owner
 ## 1. Objetivo
 Proporcionar una solución multi-tenant para que distintos tipos de negocios elaboren, administren, calculen, distribuyan y hagan seguimiento de cotizaciones comerciales, con cálculos auditables, formato de documento consistente e historial inmutable de cada propuesta.
 
+### Enmienda vigente CR-013 — Telegram como interfaz principal
+
+La Product Owner amplió el alcance: Telegram es la interfaz principal para los usuarios del negocio, mediante el bot y la Mini App reutilizando la SPA. Esta enmienda prevalece sobre las prioridades, exclusiones y referencias a Telegram como P2 en esta versión congelada; el backend conserva las reglas de negocio, autenticación, autorización, validación y persistencia. El cliente puede recibir cotizaciones por Telegram y responder aceptar, rechazar o solicitar ajustes. La Mini App requiere una URL HTTPS pública configurada; el portal web público sigue disponible como alternativa.
+
 ## 2. Contexto
 
 **Fecha objetivo de entrega del baseline:** jueves 3 de diciembre de 2026.
@@ -56,8 +60,8 @@ No sustituye contabilidad, facturación electrónica, pagos, inventario, despach
 | Actor | Permisos baseline | Límites |
 |---|---|---|
 | Administrador de Plataforma | Crear tenant, crear primer Administrador del Negocio, activar/desactivar tenant y administrar configuración global mínima | No consulta cotizaciones, clientes ni documentos de negocio salvo soporte excepcional autorizado y auditado |
-| Administrador del Negocio | Administrar usuarios del tenant; catálogo, clientes, configuración; ver y gestionar cotizaciones de todo el tenant; registrar respuestas manuales; anular; crear versiones; convertir cotizaciones aceptadas; consultar pedidos, listados y auditoría | No accede a otro tenant; documentos emitidos no se editan |
-| Vendedor/Asesor | Crear/editar borradores propios; gestionar clientes; usar catálogo; finalizar, emitir, registrar envío, consultar y duplicar sus cotizaciones; registrar respuestas externas; crear versiones y convertir si está habilitado | Solo cotizaciones propias. No gestiona roles, configuración del negocio ni catálogo |
+| Administrador del Negocio | Administrar usuarios del tenant; configurar catálogo, impuestos, descuentos y condiciones; consultar y gestionar clientes existentes y cotizaciones de todo el tenant; registrar respuestas manuales; anular; crear versiones; convertir cotizaciones aceptadas; consultar pedidos, listados y auditoría | No registra clientes ni crea cotizaciones iniciales; no accede a otro tenant; documentos emitidos no se editan |
+| Vendedor/Asesor | Registrar y actualizar clientes; crear/editar borradores propios; usar catálogo y descuentos configurados; finalizar, emitir, registrar envío, consultar y duplicar sus cotizaciones; registrar respuestas externas; crear versiones y convertir si está habilitado | Solo cotizaciones propias. No gestiona usuarios, catálogo ni configuración del negocio |
 | Cliente | Consultar cotización mediante token público válido; descargar PDF; aceptar, rechazar o solicitar ajuste mientras sea elegible | No necesita cuenta; no ve otras cotizaciones ni modifica conceptos/valores |
 | Proceso del sistema | Vencimiento programado y tareas idempotentes mínimas | Registra actor de sistema y resultado; no suplanta usuarios |
 
@@ -81,7 +85,7 @@ Todo permiso se valida en backend. La respuesta ante recurso ajeno debe ser no r
 
 ## 5. Requisitos funcionales
 
-- **RF-001 — Configuración del tenant (MVP):** el Administrador del Negocio configura razón social, identificación, dirección/contactos, logo, color, días de vigencia, prefijo/consecutivo, impuestos, descuentos, condiciones y habilitación de conversión a pedido. La moneda es COP, la precisión 2 decimales y zona horaria America/Bogota fijas en el MVP. Los cambios aplican a nuevas cotizaciones; documentos emitidos conservan snapshot.
+- **RF-001 — Configuración del tenant (MVP):** el Administrador del Negocio configura razón social, identificación, dirección/contactos, logo, color, días de vigencia, prefijo/consecutivo, impuestos, porcentajes de descuento permitidos, condiciones y habilitación de conversión a pedido. Los porcentajes se guardan como presets; el vendedor solo puede aplicar los presets configurados, no porcentajes arbitrarios ni descuentos de monto fijo. Una lista vacía deshabilita descuentos para vendedores. La moneda es COP, la precisión 2 decimales y zona horaria America/Bogota fijas en el MVP. Los cambios aplican a nuevas cotizaciones; documentos emitidos conservan snapshot.
 - **RF-002 — Usuarios, autenticación y tenants:** la Plataforma crea tenant y primer Administrador; el Administrador del Negocio gestiona usuarios y roles disponibles. Los usuarios internos deben autenticarse. La creación, activación, desactivación y recuperación de acceso quedan registradas.
 - **RF-003 — Catálogo:** administrar categorías, productos y servicios con referencia, descripción, unidad, precio, impuesto predeterminado y estado activo/inactivo. Conceptos inactivos no se ofrecen en nuevos borradores, pero se conservan en históricos.
 - **RF-004 — Clientes:** registrar/consultar personas y empresas con nombre/razón social obligatorio e identificación, contacto y dirección opcionales. La identificación, cuando exista, debe ser única dentro del tenant. Baja lógica; conservar snapshots históricos.
@@ -136,7 +140,7 @@ Los objetivos siguientes se dimensionan para el MVP y son verificables en un ent
 - **BR-001 — Tenant:** toda operación autenticada se restringe al tenant del usuario. Las consultas públicas solo muestran la cotización asociada al token válido.
 - **BR-002 — Snapshot:** cada cotización emitida conserva datos de negocio/cliente, moneda, precisión, condiciones, líneas, impuestos, descuentos, valores calculados y fechas. Cambios posteriores no alteran históricos.
 - **BR-003 — Inmutabilidad:** una cotización emitida no se edita; las modificaciones se hacen creando versión nueva. El PDF oficial permanece como evidencia de lo emitido.
-- **BR-004 — Cálculo (baseline):** cantidad > 0; precio unitario y adicionales ≥ 0; descuentos de línea/global no negativos ni superiores a su base; descuento de línea puede ser porcentaje (0–100 %) o monto fijo. Descuento global **solo porcentual** (0–100 %) sobre subtotal neto de descuentos de línea, excluye adicionales y se distribuye proporcionalmente entre líneas con base positiva. Adicionales se configuran como gravados/no gravados. Cada línea y adicional tiene máximo un impuesto. Base gravable se calcula después de descuentos; impuesto sobre base; total suma bases + impuestos + adicionales + impuestos de adicionales. No hay retenciones. Redondeo HALF_UP a 2 decimales en cada línea/importe. El residuo de prorrateo se asigna a la línea de mayor base; empate por orden de visualización. Si base total es cero, descuento global debe ser cero; se rechaza si no. No se permiten totales negativos.
+- **BR-004 — Cálculo (baseline):** cantidad > 0; precio unitario y adicionales ≥ 0; descuentos no negativos ni superiores a su base; descuentos de línea y global solo pueden usar porcentajes entre 0–100 % configurados por el administrador. El descuento global se aplica sobre subtotal neto de descuentos de línea, excluye adicionales y se distribuye proporcionalmente entre líneas con base positiva. Adicionales se configuran como gravados/no gravados. Cada línea y adicional tiene máximo un impuesto. Base gravable se calcula después de descuentos; impuesto sobre base; total suma bases + impuestos + adicionales + impuestos de adicionales. No hay retenciones. Redondeo HALF_UP a 2 decimales en cada línea/importe. El residuo de prorrateo se asigna a la línea de mayor base; empate por orden de visualización. Si base total es cero, descuento global debe ser cero; se rechaza si no. No se permiten totales negativos.
 - **BR-005 — Vista:** en MVP se registra una vista básica del enlace público, con contador y primera/última fecha; puede incluir previews automáticos. No se usa para inferir lectura cierta ni para transiciones comerciales obligatorias. Detección de bots avanzada queda P2.
 - **BR-006 — Vigencia:** default 15 días calendario; Administrador del Negocio puede modificarlo para futuras cotizaciones. Zona horaria `America/Bogota`; cotización válida hasta las 23:59:59 de la fecha de vencimiento. Respuesta y conversión requieren estar dentro de vigencia, excepto una aceptación válida registrada antes del vencimiento.
 - **BR-007 — Conversión:** solo Aceptada, no anulada ni reemplazada, conversión habilitada; máximo un pedido por cotización; creación atómica.
@@ -296,7 +300,7 @@ No se usa `PendienteEnvio`. Se separan `Emitida` (documento oficial congelado, a
 Si un AC incluye un canal o funcionalidad P2, la prueba se pospone sin bloquear los requisitos P0 equivalentes de compartir manualmente, respuesta y auditoría.
 
 **AC-001: Cálculo con descuento global porcentual y redondeo**
-- **Dado** una cotización con un ítem de precio unitario COP 100,00, cantidad 2, descuento fijo por línea COP 20,00, impuesto 19 % y descuento global 10 %,
+- **Dado** una cotización con un ítem de precio unitario COP 100,00, cantidad 2, un preset de descuento por línea del 10 %, impuesto 19 % y descuento global del 10 %,
 - **Cuando** se calcula,
 - **Entonces** subtotal bruto = 200,00; descuento de línea = 20,00; base previa a descuento global = 180,00; descuento global = 18,00; base gravable = 162,00; impuesto = 30,78; total = 192,78. Se aplica HALF_UP a dos decimales.
 - **Cubre:** RF-006, BR-002, BR-004, BR-017
@@ -623,7 +627,7 @@ Las decisiones de producto se adoptaron como **baseline delegado y ratificado po
 | DEC-002 | COP, 2 decimales, español, America/Bogota; una moneda por tenant | Baseline Colombia; simplifica MVP |
 | DEC-003 | Vigencia por defecto 15 días calendario; hasta 23:59:59 local | Baseline comercial simple y configurable para nuevas cotizaciones |
 | DEC-004 | Cliente: nombre obligatorio; identificación/contacto/dirección opcionales; identificación única si se informa | Reduce fricción de cotización |
-| DEC-005 | Descuento por línea % o monto; descuento global solo %; global sobre subtotal después de descuentos de línea, excluye adicionales | Facilita cálculo y verificación |
+| DEC-005 | Descuentos de línea y global solo con porcentajes configurados por el administrador; el global se aplica al subtotal después de descuentos de línea y excluye adicionales | Control comercial y cálculo verificable |
 | DEC-006 | Un impuesto por línea/adicional; adicionales gravados/no gravados; no retenciones | Alcance calculable y acotado |
 | DEC-007 | HALF_UP a 2 decimales; residuo de prorrateo a línea de mayor base; empate por orden visible | Resultado determinista |
 | DEC-008 | Número base se asigna al emitir, no al guardar borrador; no reutilizar números emitidos | Evita consecutivos consumidos por borradores abandonados |
@@ -718,6 +722,7 @@ La trazabilidad cubre RF/RNF, BR y AC. Los NEED/US de origen deben crearse por P
 | v0.1 | 2026-11-23 | Documento inicial | Base | En revisión; aprobación no demostrada |
 | v0.2 | 2026-11-23 | Revisión técnica: gobernanza, permisos, estados, emisión/entrega, cálculo, concurrencia, reportes, privacidad, priorización, criterios y preguntas abiertas | Aclara contradicciones y prepara revisión humana | IN_REVIEW; sin aprobación |
 | v0.3 | 2026-11-23 | Baseline de producto delegado, ratificado y congelado: cierre de decisiones, recorte P0/P1/P2 para entrega 03-12-2026, emisión/entrega, numeración, COP/Bogotá, vigencia, descuentos/impuestos, permisos y canales automáticos pospuestos | Reduce incertidumbre y scope para Planning/Architecture | FROZEN; ratificado por Product Owner |
+| v0.4 | 2026-12-02 | Solicitud posterior: solo vendedores registran clientes y crean cotizaciones iniciales; el administrador configura presets porcentuales de descuento que el vendedor puede elegir | Alinea permisos y descuentos con la operación acordada | Aprobado en esta conversación |
 
 ## 19. Supuestos y decisiones de baseline
 

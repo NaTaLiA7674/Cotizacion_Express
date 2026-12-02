@@ -1,5 +1,6 @@
 import base64
 import binascii
+import json
 from io import BytesIO
 from typing import Any
 
@@ -53,6 +54,7 @@ class TenantService:
     def create_tenant(self, payload: Any) -> dict:
         tenant_id = TokenService.uuid4()
         admin_id = TokenService.uuid4()
+        initial_password = TokenService.opaque(12)
         now = utc_now()
         self.db.execute(
             models.tenants.insert().values(
@@ -86,7 +88,8 @@ class TenantService:
                 id=admin_id,
                 tenant_id=tenant_id,
                 email=payload.admin.email.lower(),
-                password_hash=self.hasher.hash("Cambiar1234!"),
+                password_hash=self.hasher.hash(initial_password),
+                must_change_password=1,
                 full_name=payload.admin.full_name,
                 role="BUSINESS_ADMIN",
                 state="ACTIVE",
@@ -95,7 +98,7 @@ class TenantService:
             )
         )
         self.db.commit()
-        return {"tenant_id": tenant_id, "admin_user_id": admin_id}
+        return {"tenant_id": tenant_id, "admin_user_id": admin_id, "password": initial_password}
 
     def set_state(self, tenant_id: str, active: bool, correlation_id: str) -> None:
         now = utc_now()
@@ -147,15 +150,22 @@ class TenantService:
             "pricing_rules_json": config.get("pricing_rules_json", "{}"),
             "pricing_rules_version": config.get("pricing_rules_version", "v1"),
             "default_template_key": template or "default",
+            "discount_presets": json.loads(config["discount_presets_json"]),
         }
 
     def update_settings(self, context: TenantContext, payload: Any) -> dict:
         values = payload.model_dump(exclude_unset=True)
         logo = values.pop("logo", None)
+        remove_logo = values.pop("remove_logo", False)
         values.pop("identificacion", None)
+        if remove_logo and logo is not None:
+            raise ValidationError("No se puede cargar y eliminar el logo en la misma operación")
         if "days_valid" in values and not 1 <= values["days_valid"] <= 90:
             raise ValidationError("days_valid debe estar entre 1 y 90")
         template_key = values.pop("default_template_key", None)
+        discount_presets = values.pop("discount_presets", None)
+        if discount_presets is not None:
+            values["discount_presets_json"] = json.dumps(discount_presets)
         tenant_updates = {key: values.pop(key) for key in ("razon_social", "email_contacto", "telefono_contacto", "direccion", "contacto_nombre") if key in values}
         if "identificacion" in payload.model_fields_set:
             tenant_updates["nit"] = payload.identificacion
@@ -163,7 +173,10 @@ class TenantService:
             self.db.execute(
                 update(models.tenants).where(models.tenants.c.id == context.tenant_id).values(**tenant_updates)
             )
-        if logo is not None:
+        if remove_logo:
+            values["logo_blob"] = None
+            values["logo_mime"] = None
+        elif logo is not None:
             blob, mime = decode_logo(logo)
             values["logo_blob"] = blob
             values["logo_mime"] = mime
@@ -280,7 +293,13 @@ class TenantService:
             raise NotFoundError("Enlace inválido o vencido")
         now = utc_now()
         self.db.execute(
-            update(models.users).where(models.users.c.id == row["user_id"]).values(password_hash=self.hasher.hash(new_password), updated_at=now)
+            update(models.users)
+            .where(models.users.c.id == row["user_id"])
+            .values(
+                password_hash=self.hasher.hash(new_password),
+                must_change_password=0,
+                updated_at=now,
+            )
         )
         self.db.execute(
             update(models.password_reset_tokens)

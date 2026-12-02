@@ -12,7 +12,7 @@ interface NavItem {
 
 const items: NavItem[] = [
   { to: '/cotizaciones', labelKey: 'nav.quotes' },
-  { to: '/cotizaciones/nueva', labelKey: 'nav.newQuote', roles: ['ADMIN', 'SELLER'] },
+  { to: '/cotizaciones/nueva', labelKey: 'nav.newQuote', roles: ['SELLER'] },
   { to: '/clientes', labelKey: 'nav.customers' },
   { to: '/catalogo', labelKey: 'nav.catalog', roles: ['ADMIN'] },
   { to: '/pedidos', labelKey: 'nav.orders' },

@@ -39,6 +39,8 @@ def _simulate_0002_schema(db_path: Path) -> None:
             ("quote_versions", "template_key"),
             ("tenant_settings", "pricing_rules_version"),
             ("tenant_settings", "pricing_rules_json"),
+            ("catalog_items", "description"),
+            ("customers", "customer_type"),
         ):
             conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
 
@@ -127,7 +129,14 @@ def test_migration_0003_is_idempotent_and_backfills_legacy_order_states(tmp_path
     with sqlite3.connect(db_path) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         columns = {row[1] for row in conn.execute("PRAGMA table_info(telegram_pending_inputs)")}
+        catalog_columns = {row[1] for row in conn.execute("PRAGMA table_info(catalog_items)")}
+        customer_columns = {row[1] for row in conn.execute("PRAGMA table_info(customers)")}
         count = conn.execute("SELECT COUNT(*) FROM order_events").fetchone()[0]
     assert {"telegram_user_links", "notification_outbox", "system_task_leases", "quote_template"} <= tables
     assert {"flow", "step", "payload_json"} <= columns
+    assert "description" in catalog_columns
+    assert "customer_type" in customer_columns
+    with sqlite3.connect(db_path) as conn:
+        customer_type = conn.execute("SELECT customer_type FROM customers LIMIT 1").fetchone()[0]
+    assert customer_type == "PERSONA"
     assert count == 2

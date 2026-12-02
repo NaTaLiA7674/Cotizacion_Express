@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { createCategory, createCatalogItem, createTax, listCatalog } from '../../api/endpoints';
+import { createCategory, createCatalogItem, createTax, listCatalog, updateCatalogItem, type CatalogItemInput } from '../../api/endpoints';
 import type { CatalogItem, Category, Tax } from '../../api/types';
 import { Button } from '../../components/Button';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -12,15 +12,27 @@ import { t } from '../../i18n/es';
 
 type Tab = 'categories' | 'items' | 'taxes';
 
+function emptyItemForm(): CatalogItemInput {
+  return {
+    name: '',
+    code: '',
+    description: '',
+    reference: '',
+    unit: 'unidad',
+    price: '0.00',
+    categoryId: null,
+    defaultTaxId: null
+  };
+}
+
 export function CatalogPage() {
   const [tab, setTab] = useState<Tab>('items');
   const [categories, setCategories] = useState<Category[]>([]);
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [taxes, setTaxes] = useState<Tax[]>([]);
   const [categoryName, setCategoryName] = useState('');
-  const [itemName, setItemName] = useState('');
-  const [itemCode, setItemCode] = useState('');
-  const [itemPrice, setItemPrice] = useState('');
+  const [itemForm, setItemForm] = useState<CatalogItemInput>(emptyItemForm);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [taxName, setTaxName] = useState('');
   const [taxRate, setTaxRate] = useState('');
   const notify = useNotify();
@@ -42,17 +54,15 @@ export function CatalogPage() {
     notify.success(t('catalog.saved'));
   });
 
-  const createItem = useMutation(async () => {
-    const created = await createCatalogItem({
-      name: itemName,
-      code: itemCode,
-      price: itemPrice,
-      categoryId: categories[0]?.id ?? ''
-    });
-    setItems((current) => [...current, created]);
-    setItemName('');
-    setItemCode('');
-    setItemPrice('');
+  const saveItem = useMutation(async () => {
+    const saved = editingItemId
+      ? await updateCatalogItem(editingItemId, itemForm)
+      : await createCatalogItem(itemForm);
+    setItems((current) => editingItemId
+      ? current.map((item) => item.id === saved.id ? saved : item)
+      : [...current, saved]);
+    setItemForm(emptyItemForm());
+    setEditingItemId(null);
     notify.success(t('catalog.saved'));
   });
 
@@ -71,8 +81,35 @@ export function CatalogPage() {
   const itemColumns: Column<CatalogItem>[] = [
     { key: 'code', headerKey: 'catalog.code', cell: (item) => item.code },
     { key: 'name', headerKey: 'catalog.name', cell: (item) => item.name },
+    { key: 'description', headerKey: 'catalog.description', cell: (item) => item.description },
+    { key: 'reference', headerKey: 'catalog.reference', cell: (item) => item.reference },
     { key: 'unit', headerKey: 'catalog.unit', cell: (item) => item.unit },
-    { key: 'price', headerKey: 'catalog.price', cell: (item) => <MoneyText value={item.unit_price} /> }
+    { key: 'price', headerKey: 'catalog.price', cell: (item) => <MoneyText value={item.unit_price} /> },
+    {
+      key: 'actions',
+      headerKey: 'common.actions',
+      cell: (item) => (
+        <Button
+          variant="secondary"
+          className="btn-sm"
+          onClick={() => {
+            setEditingItemId(item.id);
+            setItemForm({
+              name: item.name,
+              code: item.code,
+              description: item.description,
+              reference: item.reference,
+              unit: item.unit,
+              price: item.unit_price.amount,
+              categoryId: item.category_id,
+              defaultTaxId: item.default_tax_id ?? null
+            });
+          }}
+        >
+          {t('common.edit')}
+        </Button>
+      )
+    }
   ];
   const taxColumns: Column<Tax>[] = [
     { key: 'name', headerKey: 'catalog.name', cell: (tax) => tax.name },
@@ -104,12 +141,32 @@ export function CatalogPage() {
       {tab === 'items' ? (
         <>
           <section className="card">
-            <h2>{t('catalog.newItem')}</h2>
+            <h2>{t(editingItemId ? 'catalog.editItem' : 'catalog.newItem')}</h2>
             <div className="row">
-              <Field labelKey="catalog.name" value={itemName} onChange={(event) => setItemName(event.target.value)} />
-              <Field labelKey="catalog.code" value={itemCode} onChange={(event) => setItemCode(event.target.value)} />
-              <Field labelKey="catalog.price" value={itemPrice} inputMode="decimal" onChange={(event) => setItemPrice(event.target.value)} />
-              <Button onClick={() => void createItem.run()} loading={createItem.pending}>{t('common.create')}</Button>
+              <Field labelKey="catalog.name" value={itemForm.name} onChange={(event) => setItemForm({ ...itemForm, name: event.target.value })} />
+              <Field labelKey="catalog.code" value={itemForm.code} onChange={(event) => setItemForm({ ...itemForm, code: event.target.value })} />
+              <Field labelKey="catalog.reference" value={itemForm.reference} onChange={(event) => setItemForm({ ...itemForm, reference: event.target.value })} />
+              <Field labelKey="catalog.description" multiline value={itemForm.description} onChange={(event) => setItemForm({ ...itemForm, description: event.target.value })} />
+              <Field labelKey="catalog.unit" value={itemForm.unit} onChange={(event) => setItemForm({ ...itemForm, unit: event.target.value })} />
+              <Field labelKey="catalog.price" value={itemForm.price} inputMode="decimal" onChange={(event) => setItemForm({ ...itemForm, price: event.target.value })} />
+              <label className="field">
+                <span className="field-label">{t('catalog.category')}</span>
+                <select value={itemForm.categoryId ?? ''} onChange={(event) => setItemForm({ ...itemForm, categoryId: event.target.value || null })}>
+                  <option value="">{t('common.none')}</option>
+                  {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field-label">{t('catalog.defaultTax')}</span>
+                <select value={itemForm.defaultTaxId ?? ''} onChange={(event) => setItemForm({ ...itemForm, defaultTaxId: event.target.value || null })}>
+                  <option value="">{t('common.none')}</option>
+                  {taxes.filter((tax) => tax.active).map((tax) => <option key={tax.id} value={tax.id}>{tax.name} ({tax.rate}%)</option>)}
+                </select>
+              </label>
+              <Button onClick={() => void saveItem.run()} loading={saveItem.pending} disabled={!itemForm.name.trim() || !itemForm.code.trim() || !itemForm.unit.trim()}>
+                {t(editingItemId ? 'common.save' : 'common.create')}
+              </Button>
+              {editingItemId ? <Button variant="secondary" onClick={() => { setEditingItemId(null); setItemForm(emptyItemForm()); }}>{t('common.cancel')}</Button> : null}
             </div>
           </section>
           <section className="card"><DataTable columns={itemColumns} rows={items} rowKey={(item) => item.id} /></section>

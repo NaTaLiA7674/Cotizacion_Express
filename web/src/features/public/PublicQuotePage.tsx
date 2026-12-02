@@ -48,6 +48,12 @@ export function PublicQuotePage() {
     { key: 'unitPrice', headerKey: 'quotes.unitPrice', cell: (item) => <MoneyText value={item.unit_price} /> },
     { key: 'total', headerKey: 'common.total', cell: (item) => <MoneyText value={item.line_total} /> }
   ];
+  const additionalColumns: Column<PublicQuote['additional_charges'][number]>[] = [
+    { key: 'description', headerKey: 'quotes.additionalCharge', cell: (item) => item.description },
+    { key: 'amount', headerKey: 'quotes.amount', cell: (item) => <MoneyText value={item.amount} /> },
+    { key: 'tax', headerKey: 'common.taxes', cell: (item) => <MoneyText value={item.tax} /> },
+    { key: 'total', headerKey: 'common.total', cell: (item) => <MoneyText value={item.total} /> }
+  ];
 
   const ended = done !== '' || quote.can_respond === false || ['ACEPTADA', 'RECHAZADA', 'ANULADA', 'CONVERTIDA', 'REEMPLAZADA', 'AJUSTE_SOLICITADO'].includes(quote.status);
 
@@ -61,9 +67,18 @@ export function PublicQuotePage() {
         <section className="card" style={{ marginTop: 18 }}>
           <DataTable columns={columns} rows={quote.items} rowKey={(item) => item.id} />
         </section>
+        {quote.additional_charges.length > 0 ? (
+          <section className="card">
+            <h2>{t('quotes.additionalCharges')}</h2>
+            <DataTable columns={additionalColumns} rows={quote.additional_charges} rowKey={(item) => item.id} />
+          </section>
+        ) : null}
         <section className="card">
           <h2>{t('public.totals')}</h2>
           <div className="summary-row"><span>{t('common.subtotal')}</span><MoneyText value={quote.totals.subtotal} /></div>
+          <div className="summary-row"><span>{t('quotes.lineDiscounts')}</span><MoneyText value={quote.totals.line_discounts ?? { amount: '0.00', currency: 'COP' }} /></div>
+          <div className="summary-row"><span>{t('quotes.globalDiscount')}</span><MoneyText value={quote.totals.global_discount ?? { amount: '0.00', currency: 'COP' }} /></div>
+          <div className="summary-row"><span>{t('quotes.taxableBase')}</span><MoneyText value={quote.totals.taxable_base ?? { amount: '0.00', currency: 'COP' }} /></div>
           {quote.totals.taxes.map((tax, index) => <div className="summary-row" key={`${tax.currency}-${index}`}><span>{t('common.taxes')}</span><MoneyText value={tax} /></div>)}
           <div className="summary-row"><strong>{t('common.total')}</strong><strong><MoneyText value={quote.totals.total} /></strong></div>
         </section>

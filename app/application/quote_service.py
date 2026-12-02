@@ -115,7 +115,7 @@ class QuoteService:
 
     def _tax_rate_for_line(self, tenant_id: str, item: Any, *, allow_inactive_catalog: bool = False) -> str:
         tax_rate = getattr(item, "tax_rate", None)
-        if tax_rate not in (None, "", "0", "0.0", "0.00"):
+        if tax_rate not in (None, ""):
             return str(tax_rate)
         catalog_item_id = getattr(item, "catalog_item_id", None)
         if not catalog_item_id:
@@ -262,6 +262,22 @@ class QuoteService:
             for row in rows
         ]
 
+    def _additionals_view(self, tenant_id: str, quote_id: str) -> list[dict]:
+        rows = sorted(self._additionals(tenant_id, quote_id), key=lambda row: row["position"])
+        return [
+            {
+                "id": row["id"],
+                "description": row["description"],
+                "unit": row["unit"],
+                "amount": money_view(Money.from_cents(row["amount_cents"])),
+                "taxable": bool(row["taxable"]),
+                "tax_rate": f"{row['tax_rate_bp'] / 100:.2f}",
+                "tax": money_view(Money.from_cents(row["tax_cents"])),
+                "total": money_view(Money.from_cents(row["total_cents"])),
+            }
+            for row in rows
+        ]
+
     def _token_state(self, tenant_id: str, quote_id: str) -> str | None:
         row = self.db.execute(
             select(models.public_tokens.c.state)
@@ -307,6 +323,7 @@ class QuoteService:
             "conditions": quote["conditions"],
             "notes": quote["notes"],
             "lines": self._lines_view(tenant_id, quote["id"]),
+            "additional_charges": self._additionals_view(tenant_id, quote["id"]),
             "totals": self._totals_view(result),
             "version": quote["version"],
             "has_pdf": bool(document),
@@ -379,12 +396,53 @@ class QuoteService:
         if not context.is_admin and seller_id != context.user_id:
             raise ForbiddenError("Solo puede crear cotizaciones propias")
 
+    def _assert_seller_role(self, context: TenantContext) -> None:
+        if context.role != "SELLER":
+            raise ForbiddenError("Solo los vendedores pueden crear cotizaciones")
+
+    def _assert_allowed_discounts(self, context: TenantContext, payload: Any, config: dict) -> None:
+        if context.role != "SELLER":
+            return
+        allowed = {
+            rate_from_string(value)
+            for value in json.loads(config.get("discount_presets_json", "[]"))
+        }
+        for line in getattr(payload, "lines", None) or []:
+            discount = getattr(line, "line_discount", None)
+            if not discount:
+                continue
+            if discount.type == "AMOUNT":
+                if Money.from_string(str(discount.value)).to_cents() != 0:
+                    raise ValidationError(
+                        "Los vendedores solo pueden usar porcentajes configurados por el administrador",
+                        field="lines.line_discount",
+                        code="DISCOUNT_TYPE_NOT_ALLOWED",
+                    )
+                continue
+            basis_points = rate_from_string(str(discount.value))
+            if basis_points and basis_points not in allowed:
+                raise ValidationError(
+                    "El porcentaje de descuento debe estar configurado por el administrador",
+                    field="lines.line_discount",
+                    code="DISCOUNT_PRESET_NOT_ALLOWED",
+                )
+        global_discount = getattr(payload, "global_discount", None)
+        if global_discount:
+            basis_points = rate_from_string(str(global_discount.value))
+            if basis_points and basis_points not in allowed:
+                raise ValidationError(
+                    "El porcentaje de descuento debe estar configurado por el administrador",
+                    field="global_discount",
+                    code="DISCOUNT_PRESET_NOT_ALLOWED",
+                )
+
     def create(self, context: TenantContext, payload: Any) -> dict:
+        self._assert_seller_role(context)
         self._assert_references(context, payload.customer_id, payload.seller_id)
+        config = self._tenant_settings(context.tenant_id)
+        self._assert_allowed_discounts(context, payload, config)
         result = calculator.calculate(self._input(payload, tenant_id=context.tenant_id))
-        valid_until = self._valid_until(
-            context.tenant_id, getattr(payload, "valid_until", None), self._tenant_settings(context.tenant_id)
-        )
+        valid_until = self._valid_until(context.tenant_id, getattr(payload, "valid_until", None), config)
         now = utc_now()
         base_id = TokenService.uuid4()
         quote_id = TokenService.uuid4()
@@ -426,6 +484,15 @@ class QuoteService:
         self.db.commit()
         return self._view(self._quote(context.tenant_id, quote_id), result)
 
+    def calculate_preview(self, context: TenantContext, payload: Any) -> dict:
+        self._assert_seller_role(context)
+        self._assert_references(context, payload.customer_id, payload.seller_id)
+        config = self._tenant_settings(context.tenant_id)
+        self._assert_allowed_discounts(context, payload, config)
+        self._valid_until(context.tenant_id, getattr(payload, "valid_until", None), config)
+        result = calculator.calculate(self._input(payload, tenant_id=context.tenant_id))
+        return {"totals": self._totals_view(result)}
+
     def update(self, context: TenantContext, quote_id: str, expected: int, payload: Any) -> dict:
         quote = self._quote(context.tenant_id, quote_id)
         self._assert_owner(context, quote)
@@ -446,6 +513,8 @@ class QuoteService:
             current_result,
             payload_values=values,
         )
+        config = self._tenant_settings(context.tenant_id)
+        self._assert_allowed_discounts(context, merged, config)
         result = calculator.calculate(self._input(merged, tenant_id=context.tenant_id))
         self.db.execute(
             models.quote_lines.delete().where(
@@ -472,9 +541,7 @@ class QuoteService:
             "updated_by": context.user_id,
         }
         if "valid_until" in values:
-            update_values["valid_until"] = self._valid_until(
-                context.tenant_id, values["valid_until"], self._tenant_settings(context.tenant_id)
-            )
+            update_values["valid_until"] = self._valid_until(context.tenant_id, values["valid_until"], config)
         self.db.execute(
             update(models.quote_versions)
             .where(models.quote_versions.c.tenant_id == context.tenant_id, models.quote_versions.c.id == quote_id)
@@ -521,6 +588,7 @@ class QuoteService:
             "quote_prefix": row["quote_prefix"],
             "pricing_rules_json": row.get("pricing_rules_json", "{}"),
             "pricing_rules_version": row.get("pricing_rules_version", "v1"),
+            "discount_presets_json": row.get("discount_presets_json", "[]"),
             "template_key": template or "default",
         }
 
@@ -579,6 +647,9 @@ class QuoteService:
                     "unit": line.unit,
                     "quantity": line.quantity,
                     "unit_price": line.unit_price.to_string(),
+                    "line_discount": line.line_discount.to_string(),
+                    "global_discount_share": line.global_discount_share.to_string(),
+                    "line_tax": line.line_tax.to_string(),
                     "line_total": line.line_total.to_string(),
                     "line_tax": line.line_tax.to_string(),
                     "tax_rate": f"{line.tax_rate_bp / 100:.2f}",
@@ -586,11 +657,21 @@ class QuoteService:
                 for line in result.lines
             ],
             "additionals": [
-                {"description": item.description, "total": item.total.to_string(), "tax": item.tax.to_string()}
-                for item in result.additionals
+                {
+                    "id": f"additional-{index + 1}",
+                    "description": item.description,
+                    "kind": item.kind,
+                    "unit": item.unit,
+                    "amount": money_view(item.amount),
+                    "taxable": item.taxable,
+                    "tax_rate": f"{item.tax_rate_bp / 100:.2f}",
+                    "total": money_view(item.total),
+                    "tax": money_view(item.tax),
+                }
+                for index, item in enumerate(result.additionals)
             ],
             "global_discount": {"type": "PERCENT", "value_bp": quote["global_discount_bp"]},
-            "conditions": quote["conditions"],
+            "conditions": quote["conditions"] or config["conditions"],
             "notes": quote["notes"],
             "taxes": [],
             "totals": self._totals_view(result),
@@ -611,11 +692,11 @@ class QuoteService:
         number = f"{config['quote_prefix']}-{year}-{value:04d}"
         quote_for_snapshot = dict(quote)
         quote_for_snapshot["valid_until"] = valid_until
-        quote_for_snapshot["template_key"] = quote.get("template_key") or config.get("template_key", "default")
+        quote_for_snapshot["template_key"] = config.get("template_key", "default")
         issue_date = datetime.now(BOGOTA).date().isoformat()
         snapshot = self._snapshot(context.tenant_id, quote_for_snapshot, result, number, config=config, issue_date=issue_date)
         payload_json = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        pdf_bytes = self.pdf_port.render(snapshot, config)
+        pdf_bytes = self.pdf_port.render(snapshot, {**config, "template_key": snapshot["template_key"]})
         snapshot_id = TokenService.uuid4()
         self.db.execute(
             models.quote_snapshots.insert().values(
@@ -637,7 +718,7 @@ class QuoteService:
                 pdf_sha256=sha256(pdf_bytes).hexdigest(),
                 size_bytes=len(pdf_bytes),
                 generated_at=utc_now(),
-                template_version=config.get("template_key", "default"),
+                template_version=snapshot["template_key"],
                 created_at=utc_now(),
             )
         )
@@ -750,7 +831,13 @@ class QuoteService:
             raise NotFoundError("Documento no encontrado")
         snapshot = json.loads(snapshot_row)
         config = self._tenant_settings(context.tenant_id)
-        pdf_bytes = self.pdf_port.render(snapshot, config)
+        tenant_snapshot = snapshot.get("tenant", {})
+        pdf_settings = {
+            **config,
+            "template_key": snapshot.get("template_key", config.get("template_key", "default")),
+            "primary_color": tenant_snapshot.get("color", config["primary_color"]),
+        }
+        pdf_bytes = self.pdf_port.render(snapshot, pdf_settings)
         pdf_sha = sha256(pdf_bytes).hexdigest()
         self.db.execute(
             update(models.quote_documents)
@@ -823,6 +910,7 @@ class QuoteService:
         return self.get(context, quote_id)
 
     def duplicate(self, context: TenantContext, quote_id: str) -> dict:
+        self._assert_seller_role(context)
         quote = self._quote(context.tenant_id, quote_id)
         self._assert_owner(context, quote)
         result = self._recalculate_stored(context.tenant_id, quote_id)

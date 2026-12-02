@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_platform_admin
@@ -15,6 +15,7 @@ router = APIRouter(prefix="/api/v1/platform", tags=["platform"])
 def create_tenant(
     payload: TenantCreate,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
     context=Depends(require_platform_admin),
 ) -> TenantCreated:
@@ -27,7 +28,12 @@ def create_tenant(
         payload.model_dump(),
         lambda: TenantService(db, request.app.state.settings).create_tenant(payload),
     )
-    return TenantCreated(**result)
+    response.headers["Cache-Control"] = "no-store"
+    return TenantCreated(
+        tenant_id=result["tenant_id"],
+        admin_user_id=result["admin_user_id"],
+        initial_password=result["password"] if result.get("password") != "***" else None,
+    )
 
 
 @router.patch("/tenants/{tenant_id}/state", operation_id="API-045", response_model=IdResponse)
