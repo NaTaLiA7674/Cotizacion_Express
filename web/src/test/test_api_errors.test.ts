@@ -10,6 +10,18 @@ describe('errores uniformes problem+json', () => {
     expect(errorText(new ApiError({ status: 429, title: 'Too Many Requests', detail: 'Slow down' })).title).toContain('Demasiadas');
   });
 
+  it('incluye los campos rechazados en los errores de validación', () => {
+    const text = errorText(new ApiError({
+      status: 422,
+      title: 'Error de validación',
+      detail: 'La solicitud contiene datos inválidos.',
+      field_errors: { password: 'String should have at least 8 characters' }
+    }));
+
+    expect(text.detail).toContain('password');
+    expect(text.detail).toContain('at least 8 characters');
+  });
+
   it('traduce códigos de Telegram y expone field_errors', () => {
     const error = new ApiError({
       status: 409,

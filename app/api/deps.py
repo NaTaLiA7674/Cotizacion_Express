@@ -56,6 +56,12 @@ def require_admin(context: TenantContext = Depends(get_internal_context)) -> Ten
     return context
 
 
+def require_tenant_user(context: TenantContext = Depends(get_internal_context)) -> TenantContext:
+    if context.role not in {"BUSINESS_ADMIN", "SELLER"}:
+        raise ForbiddenError("Rol insuficiente")
+    return context
+
+
 def require_platform_admin(context: TenantContext = Depends(get_internal_context)) -> TenantContext:
     if context.role != "PLATFORM_ADMIN":
         raise ForbiddenError("Rol insuficiente")

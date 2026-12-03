@@ -272,8 +272,8 @@ class QuoteService:
                 "amount": money_view(Money.from_cents(row["amount_cents"])),
                 "taxable": bool(row["taxable"]),
                 "tax_rate": f"{row['tax_rate_bp'] / 100:.2f}",
-                "tax": money_view(Money.from_cents(row["tax_cents"])),
-                "total": money_view(Money.from_cents(row["total_cents"])),
+                "tax": money_view(Money.from_cents(row["line_tax_cents"])),
+                "total": money_view(Money.from_cents(row["line_total_cents"])),
             }
             for row in rows
         ]

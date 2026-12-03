@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_app_settings, get_db, require_admin
+from app.api.deps import get_app_settings, get_db, require_admin, require_tenant_user
 from app.api.schemas.tenant import (
     ResetTokenView,
     TenantSettingsUpdate,
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/v1", tags=["tenant"])
 @router.get("/tenant/settings", operation_id="API-007", response_model=TenantSettingsView)
 def get_settings_tenant(
     db: Session = Depends(get_db),
-    context=Depends(require_admin),
+    context=Depends(require_tenant_user),
     settings=Depends(get_app_settings),
 ) -> TenantSettingsView:
     return TenantSettingsView(**TenantService(db, settings).get_settings(context.tenant_id))

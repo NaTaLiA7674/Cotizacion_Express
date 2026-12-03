@@ -137,3 +137,113 @@ def test_mini_app_session_sets_secure_cookies_without_returning_session_token(db
     session = mini_app_client.get("/api/v1/auth/session")
     assert session.status_code == 200
     assert session.json()["full_name"] == "Admin Pruebas"
+
+
+def test_seller_mini_app_session_can_read_customers_and_tenant_settings(db_session):
+    from uuid import uuid4
+
+    from app.infrastructure.db import models
+    from app.infrastructure.db.session import utc_now
+    from app.infrastructure.security.password_hasher import PasswordHasher
+
+    tenant_id, _ = _seed(db_session)
+    seller_id = str(uuid4())
+    customer_id = str(uuid4())
+    platform_id = str(uuid4())
+    now = utc_now()
+    db_session.execute(
+        models.users.insert().values(
+            id=seller_id,
+            tenant_id=tenant_id,
+            email="seller.miniapp@pruebas.test",
+            password_hash=PasswordHasher().hash("SellerPass123!"),
+            must_change_password=0,
+            full_name="Vendedora MiniApp",
+            role="SELLER",
+            state="ACTIVE",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    db_session.execute(
+        models.users.insert().values(
+            id=platform_id,
+            tenant_id=None,
+            email="platform.miniapp@pruebas.test",
+            password_hash=PasswordHasher().hash("PlatformPass123!"),
+            must_change_password=0,
+            full_name="Platform Admin",
+            role="PLATFORM_ADMIN",
+            state="ACTIVE",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    db_session.execute(
+        models.customers.insert().values(
+            id=customer_id,
+            tenant_id=tenant_id,
+            nombre="Cliente MiniApp",
+            customer_type="PERSONA",
+            created_at=now,
+            created_by=seller_id,
+            updated_at=now,
+            updated_by=seller_id,
+        )
+    )
+    db_session.execute(
+        models.telegram_user_links.insert().values(
+            tenant_id=tenant_id,
+            user_id=seller_id,
+            chat_id="54321",
+            status="LINKED",
+            linked_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    db_session.commit()
+
+    settings = Settings(
+        secret_key="test-secret-key-0123456789",
+        csrf_secret="test-csrf-secret-0123456789",
+        public_base_url="https://quotes.example.test",
+        telegram_enabled=True,
+        telegram_bot_token="test-token",
+        telegram_mini_app_url="https://quotes.example.test",
+    )
+    app = create_app(settings)
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.state.telegram_port = FakeTelegram()
+
+    seller_client = TestClient(app, base_url="https://testserver")
+    session_res = seller_client.post(
+        "/api/v1/telegram/miniapp/session",
+        json={"initData": _init_data(54321, "test-token")},
+    )
+    assert session_res.status_code == 200
+    assert session_res.json()["role"] == "SELLER"
+
+    customers_res = seller_client.get("/api/v1/customers")
+    assert customers_res.status_code == 200
+    assert [row["nombre"] for row in customers_res.json()] == ["Cliente MiniApp"]
+
+    settings_res = seller_client.get("/api/v1/tenant/settings")
+    assert settings_res.status_code == 200
+    assert "days_valid" in settings_res.json()
+    assert "discount_presets" in settings_res.json()
+
+    patch_res = seller_client.patch(
+        "/api/v1/tenant/settings",
+        headers={"X-CSRF-Token": session_res.json()["csrf_token"], "Idempotency-Key": str(uuid4())},
+        json={"days_valid": 20},
+    )
+    assert patch_res.status_code == 403
+
+    platform_client = TestClient(app, base_url="https://testserver")
+    platform_login = platform_client.post(
+        "/api/v1/auth/login",
+        json={"email": "platform.miniapp@pruebas.test", "password": "PlatformPass123!"},
+    )
+    assert platform_login.status_code == 200
+    assert platform_client.get("/api/v1/tenant/settings").status_code == 403

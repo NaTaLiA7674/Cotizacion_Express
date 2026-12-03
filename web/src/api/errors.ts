@@ -67,7 +67,15 @@ export function spanishProblem(problem: Problem): TextPair {
 }
 
 export function errorText(error: unknown): TextPair {
-  if (error instanceof ApiError) return spanishProblem(error.problem);
+  if (error instanceof ApiError) {
+    const text = spanishProblem(error.problem);
+    const fieldDetails = Object.entries(error.problem.field_errors ?? {})
+      .map(([field, message]) => `${field}: ${message}`)
+      .join(' | ');
+    return error.status === 422 && fieldDetails
+      ? { ...text, detail: `${text.detail} ${fieldDetails}` }
+      : text;
+  }
   if (error instanceof Error && error.name === 'TypeError') {
     return { title: t('errors.network.title'), detail: t('errors.network.detail') };
   }
