@@ -85,13 +85,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           method: 'POST',
           body: { initData }
         });
-      } catch (error) {
+      } catch (linkError) {
         try {
           await api<void>('/api/v1/auth/logout', { method: 'POST' });
+        } catch (logoutError) {
+          console.error('No se pudo cerrar la sesión después de fallar la vinculación de Telegram.', logoutError);
         } finally {
           apply(null);
         }
-        throw error;
+        throw linkError;
       }
     }
     apply(normalizeSession(next));

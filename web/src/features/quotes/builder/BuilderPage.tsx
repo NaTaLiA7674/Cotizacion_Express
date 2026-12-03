@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createQuote, getTenantSettings, listCatalog, listCustomers, previewQuote } from '../../../api/endpoints';
 import type { QuoteAdditionalChargeInput, QuoteDraftInput, QuoteDraftLineInput } from '../../../api/endpoints';
@@ -37,6 +37,8 @@ function money(amount: string, currency = 'COP'): Money {
 export function BuilderPage() {
   const navigate = useNavigate();
   const notify = useNotify();
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
   const { session } = useSession();
   const [step, setStep] = useState(0);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -64,15 +66,30 @@ export function BuilderPage() {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   useEffect(() => {
-    void Promise.all([listCustomers(), listCatalog(), getTenantSettings()]).then(([customerPage, catalogData, settings]) => {
-      setCustomers(customerPage.items);
-      setCatalog(catalogData.items);
-      setTaxes(catalogData.taxes.filter((tax) => tax.active));
-      setDiscountPresets(settings.discount_presets);
-      setSelectedItemId(catalogData.items[0]?.id ?? '');
-      setCustomerId(customerPage.items[0]?.id ?? '');
-      setValidUntil(defaultValidUntil(settings.quote_validity_days));
+    let active = true;
+    void Promise.allSettled([listCustomers(), listCatalog(), getTenantSettings()]).then(([customersResult, catalogResult, settingsResult]) => {
+      if (!active) return;
+      if (customersResult.status === 'fulfilled') {
+        setCustomers(customersResult.value.items);
+        setCustomerId(customersResult.value.items[0]?.id ?? '');
+      } else {
+        notifyRef.current.error(customersResult.reason);
+      }
+      if (catalogResult.status === 'fulfilled') {
+        setCatalog(catalogResult.value.items);
+        setTaxes(catalogResult.value.taxes.filter((tax) => tax.active));
+        setSelectedItemId(catalogResult.value.items[0]?.id ?? '');
+      } else {
+        notifyRef.current.error(catalogResult.reason);
+      }
+      if (settingsResult.status === 'fulfilled') {
+        setDiscountPresets(settingsResult.value.discount_presets);
+        setValidUntil(defaultValidUntil(settingsResult.value.quote_validity_days));
+      }
     });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const draftInput = useMemo<QuoteDraftInput>(() => ({

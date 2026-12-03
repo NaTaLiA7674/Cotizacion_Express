@@ -334,8 +334,13 @@ class TenantService:
                     updated_at=now,
                 )
             )
+        audit_values = {key: value for key, value in values.items() if key != "logo_blob"}
         AuditService(AuditRepository(self.db), context.correlation_id).record(
-            context, "TENANT_SETTINGS_UPDATED", "tenant_settings", context.tenant_id, after={**values, "default_template_key": template_key}
+            context,
+            "TENANT_SETTINGS_UPDATED",
+            "tenant_settings",
+            context.tenant_id,
+            after={**audit_values, "default_template_key": template_key},
         )
         self.db.commit()
         return self.get_settings(context.tenant_id)

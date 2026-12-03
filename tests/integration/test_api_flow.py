@@ -2,8 +2,10 @@ import base64
 import re
 import time
 import zlib
+from io import BytesIO
 from uuid import uuid4
 
+from PIL import Image
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -116,6 +118,33 @@ def _create_seller_client(admin, admin_headers, email="vendedora@pruebas.test"):
     )
     assert login.status_code == 200, login.text
     return seller_client, {"X-CSRF-Token": login.json()["csrf_token"]}, created.json()["id"]
+
+
+def test_tenant_settings_saves_logo_and_audits_only_metadata(db_session):
+    client, headers = _client(db_session)
+    image = BytesIO()
+    Image.new("RGB", (1, 1), color=(12, 34, 56)).save(image, format="PNG")
+    logo_bytes = image.getvalue()
+
+    response = client.patch(
+        "/api/v1/tenant/settings",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        json={"logo": base64.b64encode(logo_bytes).decode("ascii")},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["logo_mime"] == "image/png"
+    saved_mime = db_session.execute(
+        select(models.tenant_settings.c.logo_mime).where(models.tenant_settings.c.logo_blob == logo_bytes)
+    ).scalar_one()
+    assert saved_mime == "image/png"
+    audit_json = db_session.execute(
+        select(models.audit_logs.c.after_json).where(
+            models.audit_logs.c.action == "TENANT_SETTINGS_UPDATED",
+            models.audit_logs.c.after_json.like('%"logo_mime": "image/png"%'),
+        )
+    ).scalar_one()
+    assert "logo_blob" not in audit_json
 
 
 def test_tenant_admin_gets_one_time_password_and_must_change_it(db_session):
@@ -931,3 +960,69 @@ def test_telegram_confirmation_routes_before_internal_commands(db_session):
         select(models.quote_versions.c.status).where(models.quote_versions.c.id == cancelled_quote_id)
     ).scalar_one()
     assert cancelled_status == "ENVIADA"
+
+
+def test_create_and_fetch_quote_with_additional_charges(db_session):
+    seller_client, seller_headers = _seller_client(db_session)
+    seller_id = seller_client.get("/api/v1/auth/session").json()["user_id"]
+    customer = seller_client.post(
+        "/api/v1/customers",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json={"nombre": "Cliente con adicionales"},
+    )
+    assert customer.status_code == 201, customer.text
+
+    created = seller_client.post(
+        "/api/v1/quotes",
+        headers={**seller_headers, "Idempotency-Key": str(uuid4())},
+        json={
+            "customer_id": customer.json()["id"],
+            "seller_id": seller_id,
+            "lines": [
+                {
+                    "description": "Servicio profesional",
+                    "unit": "unidad",
+                    "quantity": 1,
+                    "unit_price": {"amount": "1000.00", "currency": "COP"},
+                    "tax_rate": "19.00",
+                }
+            ],
+            "additional_charges": [
+                {
+                    "kind": "OTRO",
+                    "description": "Globos",
+                    "unit": "unidad",
+                    "amount": {"amount": "100.00", "currency": "COP"},
+                    "taxable": False,
+                    "tax_rate": "0.00",
+                },
+                {
+                    "kind": "ENVIO",
+                    "description": "Transporte",
+                    "unit": "unidad",
+                    "amount": {"amount": "200.00", "currency": "COP"},
+                    "taxable": True,
+                    "tax_rate": "19.00",
+                },
+            ],
+            "conditions": "Vigencia 15 días",
+            "notes": "Ninguna",
+            "valid_until": "2026-12-17",
+        },
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert len(body["additional_charges"]) == 2
+    assert body["additional_charges"][0]["tax"] == {"amount": "0.00", "currency": "COP"}
+    assert body["additional_charges"][0]["total"] == {"amount": "100.00", "currency": "COP"}
+    assert body["additional_charges"][1]["tax"] == {"amount": "38.00", "currency": "COP"}
+    assert body["additional_charges"][1]["total"] == {"amount": "238.00", "currency": "COP"}
+    assert body["totals"]["total"] == {"amount": "1528.00", "currency": "COP"}
+
+    fetched = seller_client.get(f"/api/v1/quotes/{body['id']}")
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["additional_charges"] == body["additional_charges"]
+
+    listed = seller_client.get("/api/v1/quotes")
+    assert listed.status_code == 200, listed.text
+    assert any(item["id"] == body["id"] for item in listed.json()["items"])

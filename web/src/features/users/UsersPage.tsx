@@ -67,18 +67,18 @@ export function UsersPage() {
       {token ? <div className="alert alert-info" role="status">{t('users.tokenCreated')}: {token}</div> : null}
       <section className="card management-form">
         <h2>{t('users.new')}</h2>
-        <div className="row">
-          <Field labelKey="users.name" value={name} onChange={(event) => setName(event.target.value)} />
-          <Field labelKey="users.email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} />
-          <Field labelKey="users.password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} />
+        <form className="row" onSubmit={(event) => { event.preventDefault(); void create.run(); }}>
+          <Field labelKey="users.name" value={name} onChange={(event) => setName(event.target.value)} required />
+          <Field labelKey="users.email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
+          <Field labelKey="users.password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required />
           <label className="field">
             <span className="field-label">{t('users.role')}</span>
             <select value={role} onChange={(event) => setRole(event.target.value as Role)}>
               {(usesMockRoutes ? (['ADMIN', 'SELLER', 'VIEWER', 'PLATFORM_ADMIN'] as const) : (['ADMIN', 'SELLER'] as const)).map((value) => <option key={value} value={value}>{t(`roles.${value}` as TranslationKey)}</option>)}
             </select>
           </label>
-          <Button onClick={() => void create.run()} loading={create.pending}>{t('common.create')}</Button>
-        </div>
+          <Button type="submit" loading={create.pending}>{t('common.create')}</Button>
+        </form>
       </section>
       <section className="card management-table">
         <DataTable columns={columns} rows={users} rowKey={(user) => user.id} />

@@ -59,7 +59,7 @@ export function CustomersPage() {
     <>
       <PageHeader titleKey="customers.title" subtitleKey="customers.subtitle" />
       {canRegisterCustomers ? (
-        <section className="card">
+        <section className="card management-form">
           <h2>{t('customers.new')}</h2>
           <div className="row">
             <Field labelKey="customers.name" value={name} onChange={(event) => setName(event.target.value)} />
@@ -78,7 +78,7 @@ export function CustomersPage() {
           </div>
         </section>
       ) : null}
-      <section className="card">
+      <section className="card management-table">
         <div className="row" style={{ marginBottom: 14 }}>
           <Field labelKey="common.search" value={search} onChange={(event) => setSearch(event.target.value)} />
         </div>
